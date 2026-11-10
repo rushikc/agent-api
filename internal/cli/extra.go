@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"bufio"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +14,7 @@ import (
 	"github.com/rushikesh/devhub/internal/core"
 	"github.com/rushikesh/devhub/internal/daemon"
 	"github.com/rushikesh/devhub/internal/e2e"
+	"github.com/rushikesh/devhub/internal/hotkey"
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/shell"
 	"github.com/rushikesh/devhub/internal/tmux"
@@ -70,7 +68,7 @@ func newDoctorCmd() *cobra.Command {
 	var fix bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check tmux, Option-as-Meta, and PATH",
+		Short: "Check tmux bindings, daemon, and PATH",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			term := os.Getenv("TERM_PROGRAM")
 			fmt.Printf("TERM_PROGRAM=%s\n", term)
@@ -84,22 +82,6 @@ func newDoctorCmd() *cobra.Command {
 				}
 			}
 			printV3Doctor()
-			fmt.Println()
-			fmt.Println("Option (Alt) must send Meta/Esc+ so M-s, M-h, M-p, M-P work.")
-			fmt.Println("This disables typing special characters such as ©/π with Option in that profile.")
-			fmt.Println()
-			switch term {
-			case "iTerm.app":
-				printITermHelp()
-				fmt.Println("Or run:", binName(), "setup iterm")
-			case "Apple_Terminal":
-				printTerminalHelp()
-				fmt.Println("Or run:", binName(), "setup terminal")
-			default:
-				printITermHelp()
-				fmt.Println()
-				printTerminalHelp()
-			}
 			return nil
 		},
 	}
@@ -178,6 +160,55 @@ func printDoctorChecks(cfg *config.Config) {
 	if stderr := monitor.LastPSStderr(); stderr != "" {
 		fmt.Println("ps stderr:", stderr)
 	}
+	printTmuxBindingCheck(cfg)
+	printHotkeyDoctor(cfg)
+}
+
+func printHotkeyDoctor(cfg *config.Config) {
+	helper, err := hotkey.FindHelper()
+	if err != nil {
+		fmt.Println("hotkey helper:", err)
+		fmt.Println("  hint: make hotkey && make install, then 'dev hotkey install'")
+		return
+	}
+	fmt.Println("hotkey helper:", helper)
+	fmt.Println("hotkey enabled:", cfg.Hotkey.On())
+	fmt.Println("hotkey launchd running:", hotkey.Running())
+	if hotkey.Trusted(helper) {
+		fmt.Println("hotkey accessibility: trusted")
+		return
+	}
+	fmt.Println("hotkey accessibility: not trusted")
+	fmt.Println("  System Settings → Privacy & Security → Accessibility")
+	fmt.Println("  (event tap may also need Privacy & Security → Input Monitoring)")
+}
+
+func printTmuxBindingCheck(cfg *config.Config) {
+	cli := tmuxCLI()
+	keys, err := cli.ListKeys("prefix")
+	if err != nil {
+		fmt.Println("tmux bindings: no -L devhub server (" + err.Error() + ")")
+		fmt.Println("  hint: run 'dev reload' after attaching")
+		return
+	}
+	missing := core.MissingPrefixBindings(keys)
+	prefix, perr := cli.ShowOption("prefix")
+	if perr == nil && prefix != "" && prefix != config.DefaultPrefix && (cfg == nil || prefix != cfg.Prefix) {
+		want := config.DefaultPrefix
+		if cfg != nil && cfg.Prefix != "" {
+			want = cfg.Prefix
+		}
+		missing = append([]string{"prefix option want " + want + " got " + prefix}, missing...)
+	}
+	if len(missing) == 0 {
+		fmt.Println("tmux bindings: ok (sourced ~/.devhub/tmux.conf)")
+		return
+	}
+	fmt.Println("tmux bindings: missing")
+	for _, m := range missing {
+		fmt.Println("  -", m)
+	}
+	fmt.Println("  hint: run 'dev reload'")
 }
 
 func tmuxCLI() *tmux.CLI {
@@ -236,17 +267,12 @@ func newReloadCmd() *cobra.Command {
 		Use:   "reload",
 		Short: "Reload tmux keybindings into -L devhub",
 		RunE: withServiceOpt(false, func(svc *core.Service, args []string) error {
-			err := svc.ApplyKeybindingsForce(true)
-			if err == nil {
-				n := core.CountBindKeys(core.RenderTmuxConf(svc.Cfg, svc.Executable()))
-				fmt.Printf("reloaded %d bindings into running server\n", n)
-				return nil
+			if err := svc.ApplyTmuxConf(); err != nil {
+				return err
 			}
-			if errors.Is(err, tmux.ErrNoServer) {
-				fmt.Println("bindings written; they'll load when you run dev")
-				return nil
-			}
-			return err
+			n := core.CountBindKeys(core.RenderTmuxConf(svc.Cfg, svc.Executable()))
+			fmt.Printf("reloaded %d bindings into running server\n", n)
+			return nil
 		}),
 	}
 }
@@ -289,90 +315,4 @@ func printV3Doctor() {
 
 func e2eRuntime() string {
 	return e2e.DetectRuntime()
-}
-
-func printITermHelp() {
-	fmt.Println("iTerm2:")
-	fmt.Println("  Profiles > Keys > Left Option key = Esc+")
-}
-
-func printTerminalHelp() {
-	fmt.Println("Terminal.app:")
-	fmt.Println("  Settings > Profiles > Keyboard > Use Option as Meta key")
-}
-
-func newSetupCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "setup",
-		Short: "Configure the terminal so Option sends Meta",
-	}
-	cmd.AddCommand(&cobra.Command{
-		Use:   "iterm",
-		Short: "Write an iTerm2 Dynamic Profile that sets Left Option = Esc+",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return setupITerm()
-		},
-	})
-	cmd.AddCommand(&cobra.Command{
-		Use:   "terminal",
-		Short: "Set Option as Meta on the Terminal.app default profile",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return setupTerminal()
-		},
-	})
-	return cmd
-}
-
-func setupITerm() error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(home, "Library", "Application Support", "iTerm2", "DynamicProfiles")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, "devhub.json")
-	payload := map[string]any{
-		"Profiles": []map[string]any{
-			{
-				"Name":                   "devhub",
-				"Guid":                   "8f3c0e1a-devh-ub00-opti-onkey0000001",
-				"Left Option Key Sends":  2,
-				"Right Option Key Sends": 2,
-			},
-		},
-	}
-	data, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return err
-	}
-	fmt.Println("wrote", path)
-	fmt.Println("In iTerm2, select the \"devhub\" profile (or copy Left Option = Esc+ into your usual profile).")
-	fmt.Println("Note: Option as Esc+ disables special characters such as ©/π in that profile.")
-	return nil
-}
-
-func setupTerminal() error {
-	fmt.Print("Set Option as Meta for Terminal.app default profile? [y/N] ")
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	line = strings.ToLower(strings.TrimSpace(line))
-	if line != "y" && line != "yes" {
-		fmt.Println("skipped")
-		return nil
-	}
-	script := `tell application "Terminal"
-  set use option as meta key of default settings to true
-end tell`
-	cmd := exec.Command("osascript", "-e", script)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("osascript: %w\n%s", err, out)
-	}
-	fmt.Println("Option as Meta enabled for Terminal.app default profile.")
-	fmt.Println("Note: this disables special characters such as ©/π with Option in that profile.")
-	return nil
 }

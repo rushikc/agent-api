@@ -30,7 +30,7 @@ devhub shell install
 devhub doctor
 ```
 
-`devhub` starts the daemon if needed, starts the isolated tmux server, creates/attaches session `dh-main`, writes `~/.devhub/tmux.conf`, and applies keybindings. It never edits `~/.tmux.conf`.
+`devhub` starts the daemon if needed, starts the isolated tmux server, creates/attaches session `dh-main`, writes `~/.devhub/tmux.conf`, and **always sources** that file into `-L devhub`. It never edits `~/.tmux.conf`.
 
 `devhub shell install` writes `~/.devhub/shell/devhub.zsh` and appends one guarded `source` line to `~/.zshrc` (idempotent, backs up `.zshrc` first). The hook only adds a project badge when `DEVHUB_PROJECT` is set, so ordinary terminals are unchanged.
 
@@ -45,6 +45,10 @@ devhub daemon restart
 devhub daemon logs
 devhub daemon install     # ~/Library/LaunchAgents/dev.devhub.daemon.plist
 devhub daemon uninstall
+devhub hotkey install     # ~/Library/LaunchAgents/com.rushikesh.devhub.hotkey.plist (explicit)
+devhub hotkey uninstall
+devhub hotkey status
+devhub hotkey test
 ```
 
 Unix-socket example:
@@ -257,6 +261,7 @@ devhub kill v2
 Popups:
 
 ```bash
+devhub panel       # unified sessions / projects / scan / actions
 devhub picker      # active terminals
 devhub shadows     # background processes
 devhub top         # CPU / RAM
@@ -272,34 +277,36 @@ devhub alerts-ui   # recent alerts
 
 ## Keybindings
 
-Default `keys.mode` is `both`: **Option+key** (no prefix) and **Ctrl-Space** then a key. Generated into `~/.devhub/tmux.conf`.
+The main shortcut is **double-tap Right ⌘** in an allowlisted terminal (Terminal, iTerm2, Ghostty, Kitty, Warp). That opens the **devhub panel** on the attached `-L devhub` client. FluidVoice keeps Option.
 
-macOS never sends a bare Option press, so Option+key requires the terminal to treat Option as Meta/Esc+. `devhub doctor` prints the steps for your `TERM_PROGRAM`.
+Install the helper explicitly (never auto-installed):
 
-| Keys | Action |
+```bash
+make install
+dev hotkey install    # launchd KeepAlive; needs Accessibility
+dev hotkey status
+dev doctor            # reports missing tmux bindings and Accessibility
+```
+
+Fallback if the helper is not running: **Ctrl-Space then Space** (tmux prefix + `Space`) opens the same panel. Other prefix keys remain as a backup, not the primary way in.
+
+| Fallback (after Ctrl-Space) | Action |
 | --- | --- |
-| `M-s` / `prefix s` | Fuzzy list of **active** terminals. Enter switches, `n` new, `r` rename, `x` kill (confirm). |
-| `M-h` / `prefix h` | **Shadow** list. Enter peek (live tail), `R` restart, `x` kill, `a` add, `o` promote. Restart count is shown. |
-| `M-r` / `prefix r` | Live **top** table (2s). `c` sort CPU, `m` sort memory. |
-| `M-p` / `prefix p` | Project switcher (`x` remove, `e` rename, `+` scan) |
-| `M-P` / `prefix P` | Scan picker (checkbox add/remove; `r` Desktop, `R` --all) |
-| `M-k` / `prefix k` | Skills / rules (`c` copy, `e` edit, `s` sync, `d` doctor) |
-| `M-o` / `prefix o` | Janitor (tab Ports/Orphans, `x` kill, `a` adopt) |
-| `M-u` / `prefix u` | Profile up / down |
-| `M-g` / `prefix g` | GCP gateway |
-| `M-e` / `prefix e` | E2E runs (Enter logs, `r` rerun, `o` report) |
-| `M-a` / `prefix a` | Recent alerts |
-| `M-1`…`M-9` / `prefix 1`…`9` | Jump to `v1`…`v9` of the current project |
-| Esc / `q` | Close any popup |
+| `Space` | Unified **panel** (sessions, projects, scan, actions). Esc closes. |
+| `s` | Fuzzy list of **active** terminals |
+| `h` | **Shadow** list |
+| `r` | Live **top** table |
+| `p` | Project switcher |
+| `P` | Scan picker |
+| `k` | Skills / rules |
+| `o` | Janitor |
+| `u` | Profile up / down |
+| `g` | GCP gateway |
+| `e` | E2E runs |
+| `a` | Recent alerts |
+| `1`…`9` | Jump to `v1`…`v9` of the current project |
 
-`M-b`, `M-f`, and `M-d` are **not** bound (readline word motion / kill).
-
-### Option as Meta
-
-- **iTerm2:** Profiles > Keys > Left Option key = Esc+. Or `devhub setup iterm` (writes a Dynamic Profile).
-- **Terminal.app:** Settings > Profiles > Keyboard > Use Option as Meta key. Or `devhub setup terminal` (asks first).
-
-This disables typing special characters such as © / π with Option in that profile.
+`dev reload` rewrites `~/.devhub/tmux.conf` and sources it into the live server.
 
 Status bar: left is the project badge; right is `<n> active | <n> shadow | <cpu%> | <ram>` via cached `~/.devhub/status.json`.
 
@@ -309,8 +316,16 @@ Status bar: left is the project badge; right is `<n> active | <n> shadow | <cpu%
 
 ```yaml
 prefix: C-Space
-keys:
-  mode: both          # option | prefix | both
+hotkey:
+  enabled: true
+  key: right_cmd
+  interval_ms: 350
+  apps:
+    - com.apple.Terminal
+    - com.googlecode.iterm2
+    - com.mitchellh.ghostty
+    - net.kovidgoyal.kitty
+    - dev.warp.Warp-Stable
 projects:
   krayon: /Users/you/code/krayon
 project_colors:
@@ -349,7 +364,9 @@ alerts:
 
 If Starship is detected, `devhub shell install` prints an `env_var.DEVHUB_PROJECT` module snippet instead of editing `PROMPT`.
 
-Data files: `~/.devhub/devhub.db`, `~/.devhub/status.json`, `~/.devhub/tmux.conf`, `~/.devhub/shell/devhub.zsh`, `~/.devhub/devhub.sock`, `~/.devhub/daemon.pid`, `~/.devhub/token`, `~/.devhub/logs/daemon.log`, `~/.devhub/skills/`, `~/.devhub/scan-cache.json`.
+Data files: `~/.devhub/devhub.db`, `~/.devhub/status.json`, `~/.devhub/tmux.conf`, `~/.devhub/shell/devhub.zsh`, `~/.devhub/devhub.sock`, `~/.devhub/daemon.pid`, `~/.devhub/token`, `~/.devhub/logs/daemon.log`, `~/.devhub/logs/hotkey.log`, `~/.devhub/skills/`, `~/.devhub/scan-cache.json`.
+
+`config.yaml` Save does not write `hotkey:` or `scan:` unless those blocks are already in the file.
 
 ## Develop
 

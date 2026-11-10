@@ -1,0 +1,70 @@
+import Foundation
+
+@main
+struct TapDetectorTests {
+    static func main() {
+        var failed = 0
+        failed += check("single tap", !singleThen(false))
+        failed += check("double tap", doubleTap())
+        failed += check("slow double tap", !slowDouble())
+        failed += check("cmd+c chord", !chord())
+        failed += check("left cmd ignored", !leftCmd())
+        failed += check("held too long", !heldTooLong())
+        if failed > 0 {
+            FileHandle.standardError.write(Data("\(failed) Swift tap detector tests failed\n".utf8))
+            exit(1)
+        }
+        print("ok")
+    }
+
+    static func check(_ name: String, _ ok: Bool) -> Int {
+        if ok { return 0 }
+        FileHandle.standardError.write(Data("FAIL \(name)\n".utf8))
+        return 1
+    }
+
+    static func singleThen(_ wantSecond: Bool) -> Bool {
+        let d = TapDetector()
+        _ = d.feed(TapEvent(tMs: 0, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        return d.feed(TapEvent(tMs: 40, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+    }
+
+    static func doubleTap() -> Bool {
+        let d = TapDetector()
+        _ = d.feed(TapEvent(tMs: 0, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 40, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 120, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        return d.feed(TapEvent(tMs: 160, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+    }
+
+    static func slowDouble() -> Bool {
+        let d = TapDetector()
+        _ = d.feed(TapEvent(tMs: 0, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 40, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 500, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        return d.feed(TapEvent(tMs: 540, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+    }
+
+    static func chord() -> Bool {
+        let d = TapDetector()
+        _ = d.feed(TapEvent(tMs: 0, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 20, keyDown: true, keyCode: 8, otherKey: true))
+        return d.feed(TapEvent(tMs: 40, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+    }
+
+    static func leftCmd() -> Bool {
+        let d = TapDetector()
+        _ = d.feed(TapEvent(tMs: 0, keyDown: true, keyCode: kVKLeftCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 40, keyDown: false, keyCode: kVKLeftCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 80, keyDown: true, keyCode: kVKLeftCommand, otherKey: false))
+        return d.feed(TapEvent(tMs: 120, keyDown: false, keyCode: kVKLeftCommand, otherKey: false))
+    }
+
+    static func heldTooLong() -> Bool {
+        let d = TapDetector()
+        _ = d.feed(TapEvent(tMs: 0, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 40, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+        _ = d.feed(TapEvent(tMs: 80, keyDown: true, keyCode: kVKRightCommand, otherKey: false))
+        return d.feed(TapEvent(tMs: 400, keyDown: false, keyCode: kVKRightCommand, otherKey: false))
+    }
+}

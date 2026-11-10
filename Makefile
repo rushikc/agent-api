@@ -2,7 +2,7 @@ PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 FORCE ?=
 
-.PHONY: build install test lint dev fixed frontend backend e2e typecheck
+.PHONY: build install test lint dev fixed frontend backend e2e typecheck hotkey
 
 # Args for bin/devhub in `make dev` / `make fixed` (see COMMANDS.md).
 DEVHUB_ARGS ?= daemon
@@ -13,13 +13,18 @@ export CGO_ENABLED := 0
 build:
 	go build -o bin/devhub ./cmd/devhub
 
-install: build
+hotkey:
+	@mkdir -p bin
+	swiftc -O -o bin/devhub-hotkey hotkey/main.swift hotkey/TapDetector.swift -framework Cocoa -framework ApplicationServices
+
+install: build hotkey
 	@set -e; \
 	if mkdir -p "$(BINDIR)" 2>/dev/null && [ -w "$(BINDIR)" ]; then dest="$(BINDIR)"; \
 	elif mkdir -p "$(HOME)/bin" && [ -w "$(HOME)/bin" ]; then dest="$(HOME)/bin"; echo "PREFIX $(BINDIR) not writable; using $$dest"; \
 	else echo "could not write $(BINDIR) or $(HOME)/bin; binary is at ./bin/devhub"; exit 1; fi; \
 	install -m 755 bin/devhub "$$dest/devhub"; \
 	echo "installed $$dest/devhub"; \
+	if [ -f bin/devhub-hotkey ]; then install -m 755 bin/devhub-hotkey "$$dest/devhub-hotkey"; echo "installed $$dest/devhub-hotkey"; fi; \
 	devlink="$$dest/dev"; \
 	if [ -L "$$devlink" ]; then \
 		target=$$(readlink "$$devlink"); \

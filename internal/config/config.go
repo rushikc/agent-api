@@ -82,6 +82,30 @@ type ScanConfig struct {
 	IncludeHidden  bool     `yaml:"include_hidden,omitempty"`
 }
 
+type HotkeyConfig struct {
+	Enabled    *bool    `yaml:"enabled,omitempty"`
+	Key        string   `yaml:"key,omitempty"`
+	IntervalMS int      `yaml:"interval_ms,omitempty"`
+	Apps       []string `yaml:"apps,omitempty"`
+}
+
+func (h HotkeyConfig) On() bool {
+	if h.Enabled == nil {
+		return true
+	}
+	return *h.Enabled
+}
+
+func DefaultHotkeyApps() []string {
+	return []string{
+		"com.apple.Terminal",
+		"com.googlecode.iterm2",
+		"com.mitchellh.ghostty",
+		"net.kovidgoyal.kitty",
+		"dev.warp.Warp-Stable",
+	}
+}
+
 type AlertsConfig struct {
 	QuietHours QuietHours  `yaml:"quiet_hours"`
 	Slack      SlackConfig `yaml:"slack"`
@@ -125,6 +149,7 @@ type Config struct {
 	E2E                   E2EGlobalConfig     `yaml:"e2e"`
 	Alerts                AlertsConfig        `yaml:"alerts"`
 	Scan                  ScanConfig          `yaml:"scan,omitempty"`
+	Hotkey                HotkeyConfig        `yaml:"hotkey,omitempty"`
 	path                  string
 	dir                   string
 	doc                   *yaml.Node
@@ -141,7 +166,7 @@ func Dir() (string, error) {
 func Default() *Config {
 	return &Config{
 		Prefix:                DefaultPrefix,
-		Keys:                  Keys{Mode: "both"},
+		Keys:                  Keys{Mode: "prefix"},
 		Projects:              map[string]string{},
 		ProjectColors:         map[string]string{},
 		DefaultShadowCommands: map[string][]string{},
@@ -151,9 +176,10 @@ func Default() *Config {
 		Janitor: JanitorConfig{ProcessNames: []string{
 			"node", "npm", "pnpm", "bun", "go", "python", "python3", "vite", "next",
 		}},
-		GCP:  GCPConfig{RateLimitPerMin: 30},
-		E2E:  E2EGlobalConfig{Concurrency: 2, Retention: "7d"},
-		Scan: ScanConfig{DepthDesktop: 6, DepthAll: 10},
+		GCP:    GCPConfig{RateLimitPerMin: 30},
+		E2E:    E2EGlobalConfig{Concurrency: 2, Retention: "7d"},
+		Scan:   ScanConfig{DepthDesktop: 6, DepthAll: 10},
+		Hotkey: HotkeyConfig{Key: "right_cmd", IntervalMS: 350, Apps: DefaultHotkeyApps()},
 	}
 }
 
@@ -268,6 +294,9 @@ func (c *Config) patchDoc() {
 	if hasYAMLKey(root, "keys") {
 		setYAMLKey(root, "keys", c.Keys, false)
 	}
+	if hasYAMLKey(root, "hotkey") {
+		setYAMLKey(root, "hotkey", c.Hotkey, false)
+	}
 }
 
 func mappingRoot(doc *yaml.Node) *yaml.Node {
@@ -377,6 +406,14 @@ func (c *Config) DaemonLogPath() string {
 	return filepath.Join(c.LogDir(), "daemon.log")
 }
 
+func (c *Config) HotkeyLogPath() string {
+	return filepath.Join(c.LogDir(), "hotkey.log")
+}
+
+func (c *Config) HotkeyStatePath() string {
+	return filepath.Join(c.Dir(), "hotkey-state.json")
+}
+
 func (c *Config) SkillsDir() string {
 	return filepath.Join(c.Dir(), "skills")
 }
@@ -426,7 +463,7 @@ func (c *Config) KeysMode() string {
 	case "option", "prefix", "both":
 		return m
 	default:
-		return "both"
+		return "prefix"
 	}
 }
 
@@ -488,7 +525,7 @@ func (c *Config) normalize() {
 		c.Prefix = DefaultPrefix
 	}
 	if c.Keys.Mode == "" {
-		c.Keys.Mode = "both"
+		c.Keys.Mode = "prefix"
 	}
 	if c.Projects == nil {
 		c.Projects = map[string]string{}
@@ -528,6 +565,15 @@ func (c *Config) normalize() {
 	}
 	if c.Scan.Exclude == nil {
 		c.Scan.Exclude = []string{}
+	}
+	if c.Hotkey.Key == "" {
+		c.Hotkey.Key = "right_cmd"
+	}
+	if c.Hotkey.IntervalMS <= 0 {
+		c.Hotkey.IntervalMS = 350
+	}
+	if len(c.Hotkey.Apps) == 0 {
+		c.Hotkey.Apps = DefaultHotkeyApps()
 	}
 }
 

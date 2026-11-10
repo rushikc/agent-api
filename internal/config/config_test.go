@@ -109,6 +109,9 @@ func TestSaveDoesNotDumpScanDefaults(t *testing.T) {
 	if !strings.Contains(s, "a:") {
 		t.Fatalf("lost original project:\n%s", s)
 	}
+	if strings.Contains(s, "hotkey:") || strings.Contains(s, "interval_ms") {
+		t.Fatalf("dumped hotkey defaults:\n%s", s)
+	}
 }
 
 func TestDefaultScanFields(t *testing.T) {

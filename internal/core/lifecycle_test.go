@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,8 +121,8 @@ func TestApplyKeybindingsNoServerWritesConf(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.NoServer = true
-	err := svc.ApplyKeybindingsForce(true)
-	if !errors.Is(err, tmux.ErrNoServer) {
+	err := svc.ApplyTmuxConf()
+	if err != nil {
 		t.Fatalf("got %v", err)
 	}
 	if _, err := os.Stat(svc.Cfg.TmuxConfPath()); err != nil {
@@ -144,26 +143,25 @@ func TestApplyKeybindingsReloadOnStaleHash(t *testing.T) {
 	if err := os.MkdirAll(svc.Cfg.Dir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ApplyKeybindingsForce(true); err != nil {
+	if err := svc.ApplyTmuxConf(); err != nil {
 		t.Fatal(err)
 	}
 	n := len(fake.Sourced)
-	if err := svc.ApplyKeybindings(); err != nil {
-		t.Fatal(err)
+	if n != 1 {
+		t.Fatalf("first apply should source, sourced=%d", n)
 	}
-	if len(fake.Sourced) != n {
-		t.Fatal("fresh hash should skip source")
-	}
-	_ = os.WriteFile(svc.Cfg.TmuxConfPath()+".hash", []byte("stale\n"), 0o644)
-	if err := svc.ApplyKeybindings(); err != nil {
+	if err := svc.ApplyTmuxConf(); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.Sourced) != n+1 {
-		t.Fatalf("stale hash should source again, sourced=%d", len(fake.Sourced))
+		t.Fatalf("fresh hash must still source, sourced=%d", len(fake.Sourced))
 	}
 	body := RenderTmuxConf(svc.Cfg, svc.Executable())
-	if !strings.Contains(body, "M-s") {
+	if !strings.Contains(body, "bind-key s display-popup") {
 		t.Fatal(body)
+	}
+	if strings.Contains(body, "bind-key -n M-") {
+		t.Fatal("option bindings must not be generated")
 	}
 }
 

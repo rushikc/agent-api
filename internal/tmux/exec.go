@@ -15,7 +15,11 @@ type CLI struct {
 }
 
 func New() *CLI {
-	return &CLI{Socket: SocketName}
+	sock := SocketName
+	if v := strings.TrimSpace(os.Getenv("DEVHUB_TMUX_SOCKET")); v != "" {
+		sock = v
+	}
+	return &CLI{Socket: sock}
 }
 
 func (c *CLI) bin() string {
@@ -354,6 +358,25 @@ func (c *CLI) SourceFile(path string) error {
 		return ErrNoServer
 	}
 	return err
+}
+
+func (c *CLI) ListKeys(table string) (string, error) {
+	if table == "" {
+		return c.output("list-keys")
+	}
+	out, err := c.output("list-keys", "-T", table)
+	if err != nil && (strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "no sessions")) {
+		return "", ErrNoServer
+	}
+	return out, err
+}
+
+func (c *CLI) ShowOption(name string) (string, error) {
+	out, err := c.output("show-options", "-gv", name)
+	if err != nil && (strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "no sessions")) {
+		return "", ErrNoServer
+	}
+	return strings.TrimSpace(out), err
 }
 
 func (c *CLI) CurrentSession() (string, error) {

@@ -76,6 +76,8 @@ type Client interface {
 	RenameWindow(target, name string) error
 	MoveWindow(src, dstSession string) error
 	SourceFile(path string) error
+	ListKeys(table string) (string, error)
+	ShowOption(name string) (string, error)
 	CurrentSession() (string, error)
 	SetRemainOnExit(target string, on bool) error
 	SetEnvironment(target, key, value string) error

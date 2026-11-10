@@ -441,7 +441,7 @@ func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.Core != nil {
-		_ = s.Core.ApplyKeybindings()
+		_ = s.Core.ApplyTmuxConf()
 	}
 	w.WriteHeader(204)
 }

@@ -94,7 +94,7 @@ func (s *Service) syncDaemon() error {
 		return nil
 	}
 	if s.Tmux != nil {
-		_ = s.ApplyKeybindings()
+		_ = s.ApplyTmuxConf()
 	}
 	return nil
 }

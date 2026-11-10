@@ -86,7 +86,7 @@ func Run(cfg *config.Config, svc *core.Service) error {
 	}
 	go watchConfig(ctx, cfg, svc)
 	go handleSIGHUP(ctx, cfg, svc)
-	_ = svc.ApplyKeybindingsForce(true)
+	_ = svc.ApplyTmuxConf()
 	errCh := make(chan error, 2)
 	go func() { errCh <- api.ServeUnix(ctx, srv, cfg.SocketPath()) }()
 	if cfg.API.EnableTCP {
@@ -107,7 +107,7 @@ func handleSIGHUP(ctx context.Context, cfg *config.Config, svc *core.Service) {
 			return
 		case <-ch:
 			_ = cfg.Reload()
-			_ = svc.ApplyKeybindingsForce(true)
+			_ = svc.ApplyTmuxConf()
 		}
 	}
 }
@@ -136,7 +136,7 @@ func watchConfig(ctx context.Context, cfg *config.Config, svc *core.Service) {
 			timer.Reset(300 * time.Millisecond)
 		case <-timer.C:
 			_ = cfg.Reload()
-			_ = svc.ApplyKeybindingsForce(true)
+			_ = svc.ApplyTmuxConf()
 		case <-w.Errors:
 		}
 	}

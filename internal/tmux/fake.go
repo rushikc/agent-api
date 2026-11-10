@@ -313,6 +313,36 @@ func (f *Fake) SourceFile(path string) error {
 	return nil
 }
 
+func (f *Fake) ListKeys(table string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.NoServer {
+		return "", ErrNoServer
+	}
+	if f.Fail != nil {
+		return "", f.Fail
+	}
+	if table == "" {
+		return strings.Join(f.Sourced, "\n"), nil
+	}
+	return "bind-key    -T " + table + "       s display-popup -E picker\n", nil
+}
+
+func (f *Fake) ShowOption(name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.NoServer {
+		return "", ErrNoServer
+	}
+	if f.Fail != nil {
+		return "", f.Fail
+	}
+	if name == "prefix" {
+		return "C-Space", nil
+	}
+	return "", nil
+}
+
 func (f *Fake) CurrentSession() (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

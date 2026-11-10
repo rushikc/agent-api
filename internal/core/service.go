@@ -796,17 +796,24 @@ func (s *Service) EnsureMain() error {
 			return err
 		}
 	}
-	if err := s.ApplyKeybindings(); err != nil {
+	if err := s.ApplyTmuxConf(); err != nil {
 		return err
 	}
 	if err := s.EnsureMonitor(); err != nil {
 		return err
 	}
+	if os.Getenv("DEVHUB_DETACH") == "1" {
+		return nil
+	}
 	return s.Tmux.SwitchClient(tmux.MainSession)
 }
 
 func (s *Service) ApplyKeybindings() error {
-	return s.ApplyKeybindingsForce(false)
+	return s.ApplyTmuxConf()
+}
+
+func (s *Service) ApplyKeybindingsForce(force bool) error {
+	return s.ApplyTmuxConf()
 }
 
 func TmuxConfHash(body string) string {
@@ -825,15 +832,19 @@ func (s *Service) KeybindingsStale() bool {
 	return strings.TrimSpace(string(got)) != want
 }
 
-func (s *Service) ApplyKeybindingsForce(force bool) error {
+// ApplyTmuxConf regenerates ~/.devhub/tmux.conf and sources it into the
+// -L devhub server. It is idempotent: a second call writes the same bytes
+// and sources again. No running server is not an error after the file is written.
+func (s *Service) ApplyTmuxConf() error {
+	if s.Cfg == nil {
+		return fmt.Errorf("config is not set")
+	}
 	path := s.Cfg.TmuxConfPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	body := RenderTmuxConf(s.Cfg, s.Executable())
 	hash := TmuxConfHash(body)
-	if !force && !s.KeybindingsStale() {
-		if _, err := os.Stat(path); err == nil {
-			return nil
-		}
-	}
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		return err
 	}
@@ -841,13 +852,41 @@ func (s *Service) ApplyKeybindingsForce(force bool) error {
 		return err
 	}
 	if s.Tmux == nil {
-		return tmux.ErrNoServer
+		return nil
 	}
 	err := s.Tmux.SourceFile(path)
 	if errors.Is(err, tmux.ErrNoServer) {
-		return tmux.ErrNoServer
+		return nil
 	}
 	return err
+}
+
+func MissingPrefixBindings(listKeys string) []string {
+	var missing []string
+	if !prefixKeyBound(listKeys, "Space") {
+		missing = append(missing, "prefix Space (panel)")
+	}
+	for _, p := range PopupBindings() {
+		if !prefixKeyBound(listKeys, p.Key) {
+			missing = append(missing, "prefix "+p.Key+" ("+p.UI+")")
+		}
+	}
+	return missing
+}
+
+func prefixKeyBound(listKeys, key string) bool {
+	for _, line := range strings.Split(listKeys, "\n") {
+		if !strings.Contains(line, "-T prefix") {
+			continue
+		}
+		fields := strings.Fields(line)
+		for i := 0; i < len(fields)-1; i++ {
+			if fields[i] == "prefix" && fields[i+1] == key {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func CountBindKeys(conf string) int {
@@ -968,12 +1007,8 @@ func Quote(s string) string {
 
 func RenderTmuxConf(cfg *config.Config, exe string) string {
 	prefix := config.DefaultPrefix
-	mode := "both"
-	if cfg != nil {
-		if cfg.Prefix != "" {
-			prefix = cfg.Prefix
-		}
-		mode = cfg.KeysMode()
+	if cfg != nil && cfg.Prefix != "" {
+		prefix = cfg.Prefix
 	}
 	exeQ := Quote(exe)
 	var b strings.Builder
@@ -991,44 +1026,15 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	b.WriteString("set-option -g window-status-format '#[fg=#{@color}]#{@project}:#W#[default]'\n")
 	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n\n")
 
-	writePopup := func(key, ui, size string, prefixBind bool) {
-		cmd := Quote(exe + " " + ui)
-		if prefixBind {
-			fmt.Fprintf(&b, "bind-key %s display-popup -E %s %s\n", key, size, cmd)
-		} else {
-			fmt.Fprintf(&b, "bind-key -n M-%s display-popup -E %s %s\n", key, size, cmd)
-		}
+	b.WriteString("# Prefix bindings (Ctrl-Space fallback). Main entry is double-tap Right Command.\n")
+	fmt.Fprintf(&b, "bind-key Space display-popup -E -w 90%% -h 80%% %s\n", Quote(exe+" panel"))
+	for _, p := range PopupBindings() {
+		fmt.Fprintf(&b, "bind-key %s display-popup -E %s %s\n", p.Key, p.Size, Quote(exe+" "+p.UI))
 	}
-	writeJump := func(n int, prefixBind bool) {
-		cmd := Quote(exe + " jump " + strconv.Itoa(n) + " --session #{session_name}")
-		if prefixBind {
-			fmt.Fprintf(&b, "bind-key %d run-shell %s\n", n, cmd)
-		} else {
-			fmt.Fprintf(&b, "bind-key -n M-%d run-shell %s\n", n, cmd)
-		}
-	}
-
-	usePrefix := mode == "prefix" || mode == "both"
-	useOption := mode == "option" || mode == "both"
-	if useOption {
-		b.WriteString("# Option/Meta (no prefix). Do not bind M-b / M-f / M-d (readline).\n")
-		for _, p := range PopupBindings() {
-			writePopup(p.Key, p.UI, p.Size, false)
-		}
-		for i := 1; i <= 9; i++ {
-			writeJump(i, false)
-		}
-		b.WriteString("\n")
-	}
-	if usePrefix {
-		b.WriteString("# Prefix bindings (Ctrl-Space by default)\n")
-		for _, p := range PopupBindings() {
-			writePopup(p.Key, p.UI, p.Size, true)
-		}
-		b.WriteString("\n")
-		for i := 1; i <= 9; i++ {
-			writeJump(i, true)
-		}
+	b.WriteString("\n")
+	for i := 1; i <= 9; i++ {
+		cmd := Quote(exe + " jump " + strconv.Itoa(i) + " --session #{session_name}")
+		fmt.Fprintf(&b, "bind-key %d run-shell %s\n", i, cmd)
 	}
 	return b.String()
 }

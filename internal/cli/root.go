@@ -52,6 +52,7 @@ func newRoot() *cobra.Command {
 		newKillCmd(),
 		newRestartCmd(),
 		newPickerCmd(),
+		newPanelCmd(),
 		newShadowsCmd(),
 		newTopCmd(),
 		newProjectsUICmd(),
@@ -63,7 +64,6 @@ func newRoot() *cobra.Command {
 		newJumpCmd(),
 		newShellCmd(),
 		newDoctorCmd(),
-		newSetupCmd(),
 		newDaemonCmd(),
 		newMCPCmd(),
 		newSkillsCmd(),
@@ -86,6 +86,7 @@ func newRoot() *cobra.Command {
 		newE2EUICmd(),
 		newAlertsUICmd(),
 		newReloadCmd(),
+		newHotkeyCmd(),
 		newExecEnvCmd(),
 	)
 	return cmd
@@ -117,9 +118,7 @@ func withServiceOpt(needTmux bool, fn func(*core.Service, []string) error) func(
 			return fmt.Errorf("daemon is not running")
 		}
 		svc.Remote = c
-		if svc.KeybindingsStale() {
-			_ = svc.ApplyKeybindingsForce(true)
-		}
+		_ = svc.ApplyTmuxConf()
 		if needTmux {
 			if err := svc.Tmux.EnsureServer(); err != nil {
 				return err
@@ -258,6 +257,18 @@ func newRestartCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: withService(func(svc *core.Service, args []string) error {
 			return svc.Restart(args[0])
+		}),
+	}
+}
+
+func newPanelCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "panel",
+		Short: "Unified session, project, scan, and action popup",
+		RunE: withService(func(svc *core.Service, args []string) error {
+			withCaller("tui")
+			_ = svc.Reconcile()
+			return ui.RunPanel(svc)
 		}),
 	}
 }

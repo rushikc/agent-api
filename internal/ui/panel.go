@@ -1,0 +1,389 @@
+package ui
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/rushikesh/devhub/internal/core"
+	"github.com/rushikesh/devhub/internal/registry"
+)
+
+const (
+	panelTabSessions = iota
+	panelTabProjects
+	panelTabScan
+	panelTabActions
+)
+
+var panelTabNames = []string{"sessions", "projects", "scan", "actions"}
+
+type panelAction struct {
+	ID   string
+	Name string
+}
+
+var panelActions = []panelAction{
+	{ID: "updown", Name: "Up / down profile"},
+	{ID: "janitor", Name: "Janitor (ports / orphans)"},
+	{ID: "top", Name: "RAM / CPU"},
+}
+
+func RunPanel(svc *core.Service) error {
+	m, err := newPanel(svc)
+	if err != nil {
+		return err
+	}
+	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	return err
+}
+
+type panelModel struct {
+	svc       *core.Service
+	tab       int
+	sessions  []core.SessionView
+	sFiltered []core.SessionView
+	projects  []string
+	pFiltered []string
+	scan      scanModel
+	child     tea.Model
+	cursor    int
+	filter    string
+	err       string
+	width     int
+	height    int
+}
+
+func newPanel(svc *core.Service) (panelModel, error) {
+	m := panelModel{svc: svc, scan: openScanFromCache(svc)}
+	if err := m.reloadSessions(); err != nil {
+		return panelModel{}, err
+	}
+	m.reloadProjects()
+	return m, nil
+}
+
+func (m *panelModel) reloadSessions() error {
+	items, err := m.svc.List(true)
+	if err != nil {
+		return err
+	}
+	m.sessions = items
+	m.applyFilter()
+	return nil
+}
+
+func (m *panelModel) reloadProjects() {
+	names := make([]string, 0, len(m.svc.Cfg.Projects))
+	for n := range m.svc.Cfg.Projects {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	m.projects = names
+	m.applyFilter()
+}
+
+func (m *panelModel) applyFilter() {
+	m.sFiltered = nil
+	for _, it := range m.sessions {
+		if fuzzyMatch(m.filter, sessionHaystack(it)) {
+			m.sFiltered = append(m.sFiltered, it)
+		}
+	}
+	m.pFiltered = nil
+	for _, n := range m.projects {
+		hay := n
+		if m.svc.Cfg != nil {
+			hay += " " + m.svc.Cfg.Projects[n]
+		}
+		if fuzzyMatch(m.filter, hay) {
+			m.pFiltered = append(m.pFiltered, n)
+		}
+	}
+	n := m.len()
+	if m.cursor >= n {
+		m.cursor = n - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+}
+
+func (m panelModel) len() int {
+	switch m.tab {
+	case panelTabSessions:
+		return len(m.sFiltered)
+	case panelTabProjects:
+		return len(m.pFiltered)
+	case panelTabActions:
+		return len(panelActions)
+	default:
+		return 0
+	}
+}
+
+func (m panelModel) Init() tea.Cmd { return nil }
+
+func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.child != nil {
+		return m.updateChild(msg)
+	}
+	if m.tab == panelTabScan {
+		return m.updateScan(msg)
+	}
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.scan.width, m.scan.height = msg.Width, msg.Height
+		return m, nil
+	case tea.KeyMsg:
+		return m.updateList(msg)
+	}
+	return m, nil
+}
+
+func cmdWasQuit(cmd tea.Cmd) (tea.Cmd, bool) {
+	if cmd == nil {
+		return nil, false
+	}
+	msg := cmd()
+	if _, ok := msg.(tea.QuitMsg); ok {
+		return nil, true
+	}
+	return func() tea.Msg { return msg }, false
+}
+
+func (m panelModel) updateChild(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.child.Update(msg)
+	m.child = next
+	fwd, quit := cmdWasQuit(cmd)
+	if quit {
+		m.child = nil
+		return m, nil
+	}
+	return m, fwd
+}
+
+func (m panelModel) updateScan(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if k, ok := msg.(tea.KeyMsg); ok {
+		switch k.String() {
+		case "tab":
+			m.tab = (m.tab + 1) % len(panelTabNames)
+			m.cursor = 0
+			m.filter = ""
+			return m, nil
+		case "shift+tab":
+			m.tab = (m.tab + len(panelTabNames) - 1) % len(panelTabNames)
+			m.cursor = 0
+			m.filter = ""
+			return m, nil
+		}
+	}
+	next, cmd := m.scan.Update(msg)
+	if sm, ok := next.(scanModel); ok {
+		m.scan = sm
+	}
+	fwd, quit := cmdWasQuit(cmd)
+	if quit {
+		return m, tea.Quit
+	}
+	return m, fwd
+}
+
+func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		return m, tea.Quit
+	case "q":
+		if m.filter == "" {
+			return m, tea.Quit
+		}
+	case "tab":
+		m.tab = (m.tab + 1) % len(panelTabNames)
+		m.cursor = 0
+		m.filter = ""
+		m.applyFilter()
+		return m, nil
+	case "shift+tab":
+		m.tab = (m.tab + len(panelTabNames) - 1) % len(panelTabNames)
+		m.cursor = 0
+		m.filter = ""
+		m.applyFilter()
+		return m, nil
+	case "h":
+		if m.filter != "" {
+			m.filter += "h"
+			m.cursor = 0
+			m.applyFilter()
+			return m, nil
+		}
+		m.tab = (m.tab + len(panelTabNames) - 1) % len(panelTabNames)
+		m.cursor = 0
+		m.applyFilter()
+		return m, nil
+	case "l":
+		if m.filter != "" {
+			m.filter += "l"
+			m.cursor = 0
+			m.applyFilter()
+			return m, nil
+		}
+		m.tab = (m.tab + 1) % len(panelTabNames)
+		m.cursor = 0
+		m.applyFilter()
+		return m, nil
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+		return m, nil
+	case "down", "j":
+		if m.cursor < m.len()-1 {
+			m.cursor++
+		}
+		return m, nil
+	case "enter":
+		return m.act()
+	case "backspace":
+		if m.filter != "" {
+			m.filter = m.filter[:len(m.filter)-1]
+			m.cursor = 0
+			m.applyFilter()
+		}
+		return m, nil
+	}
+	if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
+		m.filter += string(msg.Runes)
+		m.cursor = 0
+		m.applyFilter()
+	}
+	return m, nil
+}
+
+func (m panelModel) act() (tea.Model, tea.Cmd) {
+	switch m.tab {
+	case panelTabSessions:
+		if m.cursor < 0 || m.cursor >= len(m.sFiltered) {
+			return m, nil
+		}
+		it := m.sFiltered[m.cursor]
+		ref := it.Session.Project + "/" + it.Session.Name
+		if it.Session.Kind == registry.KindShadow {
+			if _, err := m.svc.Peek(ref); err != nil {
+				m.err = err.Error()
+				return m, nil
+			}
+		}
+		if err := m.svc.Attach(ref); err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		return m, tea.Quit
+	case panelTabProjects:
+		if m.cursor < 0 || m.cursor >= len(m.pFiltered) {
+			return m, nil
+		}
+		if err := m.svc.SwitchProject(m.pFiltered[m.cursor]); err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		return m, tea.Quit
+	case panelTabActions:
+		if m.cursor < 0 || m.cursor >= len(panelActions) {
+			return m, nil
+		}
+		switch panelActions[m.cursor].ID {
+		case "updown":
+			u := updownModel{svc: m.svc}
+			u.refresh()
+			u.width = m.width
+			m.child = u
+		case "janitor":
+			j := janitorModel{svc: m.svc}
+			j.refresh()
+			j.width = m.width
+			m.child = j
+		case "top":
+			tp := newTop(m.svc)
+			tp.width, tp.height = m.width, m.height
+			m.child = tp
+			return m, tp.Init()
+		}
+	}
+	return m, nil
+}
+
+func (m panelModel) View() string {
+	if m.child != nil {
+		return m.child.View()
+	}
+	if m.tab == panelTabScan {
+		head := m.tabBar() + "\n"
+		return head + m.scan.View()
+	}
+	var b strings.Builder
+	b.WriteString(m.tabBar() + "\n")
+	switch m.tab {
+	case panelTabSessions:
+		if len(m.sFiltered) == 0 {
+			b.WriteString(mutedStyle.Render("no sessions") + "\n")
+		}
+		for i, it := range m.sFiltered {
+			kind := "active"
+			if it.Session.Kind == registry.KindShadow {
+				kind = "shadow"
+			}
+			line := fmt.Sprintf("%s/%s  %s  %s", it.Session.Project, it.Session.Name, kind, it.Session.Status)
+			if i == m.cursor {
+				b.WriteString(selStyle.Render("> "+line) + "\n")
+			} else {
+				b.WriteString("  " + rowStyle(it.Session.Kind, false).Render(line) + "\n")
+			}
+		}
+	case panelTabProjects:
+		if len(m.pFiltered) == 0 {
+			b.WriteString(mutedStyle.Render("no projects") + "\n")
+		}
+		for i, n := range m.pFiltered {
+			path := ""
+			if m.svc.Cfg != nil {
+				path = m.svc.Cfg.Projects[n]
+			}
+			line := n + "  " + path
+			if i == m.cursor {
+				b.WriteString(selStyle.Render("> "+line) + "\n")
+			} else {
+				b.WriteString("  " + line + "\n")
+			}
+		}
+	case panelTabActions:
+		for i, a := range panelActions {
+			if i == m.cursor {
+				b.WriteString(selStyle.Render("> "+a.Name) + "\n")
+			} else {
+				b.WriteString("  " + a.Name + "\n")
+			}
+		}
+	}
+	if m.filter != "" {
+		b.WriteString("\n" + mutedStyle.Render("/"+m.filter) + "\n")
+	}
+	if m.err != "" {
+		b.WriteString(renderError(m.err) + "\n")
+	}
+	b.WriteString(renderHelp([]string{"tab", "enter", "esc"}, m.width))
+	return b.String()
+}
+
+func (m panelModel) tabBar() string {
+	var parts []string
+	for i, name := range panelTabNames {
+		if i == m.tab {
+			parts = append(parts, selStyle.Render("["+name+"]"))
+		} else {
+			parts = append(parts, mutedStyle.Render(name))
+		}
+	}
+	return renderHeader("devhub", strings.Join(parts, "  "), m.width)
+}

@@ -174,11 +174,11 @@ func printHotkeyDoctor(cfg *config.Config) {
 	fmt.Println("hotkey helper:", helper)
 	fmt.Println("hotkey enabled:", cfg.Hotkey.On())
 	fmt.Println("hotkey launchd running:", hotkey.Running())
-	if hotkey.Trusted(helper) {
-		fmt.Println("hotkey accessibility: trusted")
+	label := hotkey.TrustLabel(cfg.HotkeyStatePath())
+	fmt.Println("hotkey accessibility:", label)
+	if label == "true" {
 		return
 	}
-	fmt.Println("hotkey accessibility: not trusted")
 	fmt.Println("  System Settings → Privacy & Security → Accessibility")
 	fmt.Println("  (event tap may also need Privacy & Security → Input Monitoring)")
 }

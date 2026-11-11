@@ -25,6 +25,11 @@ install: build hotkey
 	install -m 755 bin/devhub "$$dest/devhub"; \
 	echo "installed $$dest/devhub"; \
 	if [ -f bin/devhub-hotkey ]; then install -m 755 bin/devhub-hotkey "$$dest/devhub-hotkey"; echo "installed $$dest/devhub-hotkey"; fi; \
+	homebin="$(HOME)/bin"; \
+	if [ "$$dest" != "$$homebin" ] && mkdir -p "$$homebin" 2>/dev/null && [ -w "$$homebin" ]; then \
+		install -m 755 bin/devhub "$$homebin/devhub"; echo "installed $$homebin/devhub"; \
+		if [ -f bin/devhub-hotkey ]; then install -m 755 bin/devhub-hotkey "$$homebin/devhub-hotkey"; echo "installed $$homebin/devhub-hotkey"; fi; \
+	fi; \
 	devlink="$$dest/dev"; \
 	if [ -L "$$devlink" ]; then \
 		target=$$(readlink "$$devlink"); \

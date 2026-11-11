@@ -158,10 +158,29 @@ func tmuxSocket() -> String {
     return "devhub"
 }
 
-func runTmux(_ args: [String]) -> (Int32, String) {
+func tmuxBin() -> String {
+    if let v = ProcessInfo.processInfo.environment["DEVHUB_TMUX"], !v.isEmpty,
+       FileManager.default.isExecutableFile(atPath: v) {
+        return v
+    }
+    for p in ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"] {
+        if FileManager.default.isExecutableFile(atPath: p) {
+            return p
+        }
+    }
+    return "tmux"
+}
+
+func runTmux(_ args: [String]) -> (Int32, String, String) {
+    let bin = tmuxBin()
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    p.arguments = ["tmux", "-L", tmuxSocket()] + args
+    if bin.hasPrefix("/") {
+        p.executableURL = URL(fileURLWithPath: bin)
+        p.arguments = ["-L", tmuxSocket()] + args
+    } else {
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        p.arguments = [bin, "-L", tmuxSocket()] + args
+    }
     let out = Pipe()
     let err = Pipe()
     p.standardOutput = out
@@ -170,17 +189,24 @@ func runTmux(_ args: [String]) -> (Int32, String) {
         try p.run()
         p.waitUntilExit()
     } catch {
-        return (1, "\(error)")
+        return (1, "", "\(error)")
     }
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    let text = String(data: data, encoding: .utf8) ?? ""
-    return (p.terminationStatus, text)
+    let stdout = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    return (p.terminationStatus, stdout, stderr)
 }
 
-func mostRecentClient() -> String? {
-    let (st, out) = runTmux(["list-clients", "-F", "#{client_activity}\t#{client_name}"])
+enum ClientLookup {
+    case client(String)
+    case none
+    case failed(Int32, String)
+}
+
+func mostRecentClient() -> ClientLookup {
+    let (st, out, err) = runTmux(["list-clients", "-F", "#{client_activity}\t#{client_name}"])
     if st != 0 {
-        return nil
+        let msg = (err + out).trimmingCharacters(in: .whitespacesAndNewlines)
+        return .failed(st, msg)
     }
     var bestName: String?
     var bestAct: Int64 = -1
@@ -192,31 +218,62 @@ func mostRecentClient() -> String? {
             bestName = parts[1]
         }
     }
-    return bestName
+    if let name = bestName, !name.isEmpty {
+        return .client(name)
+    }
+    return .none
+}
+
+func loadStateObject() -> [String: Any] {
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: statePath())),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        return [:]
+    }
+    return obj
+}
+
+func writeState(trusted: Bool, lastTrigger: Int? = nil) {
+    var obj = loadStateObject()
+    obj["pid"] = Int(ProcessInfo.processInfo.processIdentifier)
+    obj["trusted"] = trusted
+    obj["updated_at"] = Int(Date().timeIntervalSince1970)
+    if let t = lastTrigger {
+        obj["last_trigger"] = t
+    }
+    guard JSONSerialization.isValidJSONObject(obj),
+          let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]) else {
+        return
+    }
+    try? data.write(to: URL(fileURLWithPath: statePath()), options: .atomic)
 }
 
 func writeTriggerTime() {
-    let path = statePath()
-    let body = "{\"last_trigger\":\(Int(Date().timeIntervalSince1970))}\n"
-    try? body.write(toFile: path, atomically: true, encoding: .utf8)
+    writeState(trusted: isTrusted(prompt: false), lastTrigger: Int(Date().timeIntervalSince1970))
 }
 
 func openPanel() {
-    guard let client = mostRecentClient() else {
+    switch mostRecentClient() {
+    case .failed(let st, let msg):
+        logLine("tmux list-clients failed: exit=\(st) stderr=\(msg) bin=\(tmuxBin())")
+        return
+    case .none:
         logLine("skip: no attached tmux client on -L \(tmuxSocket())")
         return
+    case .client(let client):
+        let exe = devhubBin()
+        let quoted = exe.replacingOccurrences(of: "'", with: "'\"'\"'")
+        let cmd = "'\(quoted)' panel"
+        let (st, out, err) = runTmux([
+            "display-popup", "-E", "-c", client, "-w", "90%", "-h", "80%", cmd,
+        ])
+        if st != 0 {
+            let msg = (err + out).trimmingCharacters(in: .whitespacesAndNewlines)
+            logLine("display-popup failed: exit=\(st) stderr=\(msg)")
+            return
+        }
+        writeTriggerTime()
+        logLine("opened panel on client \(client)")
     }
-    let exe = devhubBin()
-    let cmd = "'\(exe)' panel"
-    let (st, out) = runTmux([
-        "display-popup", "-E", "-c", client, "-w", "90%", "-h", "80%", cmd,
-    ])
-    if st != 0 {
-        logLine("display-popup failed (\(st)): \(out)")
-        return
-    }
-    writeTriggerTime()
-    logLine("opened panel on client \(client)")
 }
 
 final class App: NSObject {
@@ -294,7 +351,12 @@ final class App: NSObject {
         if !isTrusted(prompt: true) {
             fputs("\(label): Accessibility is off. Enable it in System Settings → Privacy & Security → Accessibility, then retry. Input Monitoring may also be required for the event tap.\n", stderr)
             logLine("not trusted; exit")
+            writeState(trusted: false)
             return 1
+        }
+        writeState(trusted: true)
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            writeState(trusted: isTrusted(prompt: false))
         }
         let mask = (1 << CGEventType.flagsChanged.rawValue)
             | (1 << CGEventType.keyDown.rawValue)

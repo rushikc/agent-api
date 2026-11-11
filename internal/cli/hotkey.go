@@ -29,11 +29,17 @@ func newHotkeyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			tmuxPath, err := hotkey.ResolveTmux()
+			if err != nil {
+				return err
+			}
 			p, err := hotkey.Install(helper, cfg.HotkeyLogPath())
 			if err != nil {
 				return err
 			}
 			fmt.Println("wrote", p)
+			fmt.Println("tmux:", tmuxPath)
+			fmt.Println("restarted", hotkey.LaunchdLabel)
 			fmt.Println("if the helper exits, enable System Settings → Privacy & Security → Accessibility (and Input Monitoring) for", helper)
 			return nil
 		},
@@ -60,7 +66,7 @@ func newHotkeyCmd() *cobra.Command {
 			helper, herr := hotkey.FindHelper()
 			fmt.Println("helper:", orErr(helper, herr))
 			fmt.Println("running:", hotkey.Running())
-			fmt.Println("trusted:", hotkey.Trusted(helper))
+			fmt.Println("trusted:", hotkey.TrustLabel(cfg.HotkeyStatePath()))
 			fmt.Println("last_trigger:", lastTrigger(cfg))
 			return nil
 		},

@@ -37,4 +37,4 @@ Every project in `~/Desktop/Projects` (agent-api, doc-mate, krayon.ai, my-portfo
 Notes:
 - Override the daemon args with `make dev DEVHUB_ARGS="..."`, for example `DEVHUB_ARGS=monitor`.
 - `make dev` and `make fixed` run a second daemon from `./bin`. Stop the installed one first (`devhub daemon stop`), because both use the same pid file and socket in your config dir.
-- `make install` builds `bin/devhub` and `bin/devhub-hotkey` (`swiftc -O`) and copies both next to each other. `make hotkey` compiles only the Swift helper. Launchd for the hotkey is never installed by make; use `dev hotkey install`.
+- `make install` rebuilds `bin/devhub` and `bin/devhub-hotkey` (`swiftc -O`) and always copies both to `~/bin` (and to `$(BINDIR)` when that dest differs). `make hotkey` compiles only the Swift helper. Launchd for the hotkey is never installed by make; use `dev hotkey install`.

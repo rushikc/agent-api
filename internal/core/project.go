@@ -35,6 +35,27 @@ func (s *Service) RemoveProject(name string, killSessions bool) error {
 	return s.syncDaemon()
 }
 
+func (s *Service) MoveProject(name, dest string) error {
+	if s == nil || s.Cfg == nil {
+		return fmt.Errorf("service is not configured")
+	}
+	if err := s.Cfg.MoveProject(name, dest); err != nil {
+		s.Audit(Caller(), "project.move", name, err.Error())
+		return err
+	}
+	cwd := s.Cfg.Projects[name]
+	if p, err := s.Cfg.ProjectPath(name); err == nil {
+		cwd = p
+	}
+	if s.DB != nil && cwd != "" {
+		if err := s.DB.UpdateProjectCwd(name, cwd); err != nil {
+			return err
+		}
+	}
+	s.Audit(Caller(), "project.move", name+"->"+cwd, "ok")
+	return s.syncDaemon()
+}
+
 func (s *Service) RenameProject(old, newName string) error {
 	if s == nil || s.Cfg == nil {
 		return fmt.Errorf("service is not configured")

@@ -270,6 +270,7 @@ func newReloadCmd() *cobra.Command {
 			if err := svc.ApplyTmuxConf(); err != nil {
 				return err
 			}
+			_ = svc.Reconcile()
 			n := core.CountBindKeys(core.RenderTmuxConf(svc.Cfg, svc.Executable()))
 			fmt.Printf("reloaded %d bindings into running server\n", n)
 			return nil

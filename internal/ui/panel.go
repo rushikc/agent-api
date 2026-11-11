@@ -51,6 +51,7 @@ type panelModel struct {
 	cursor    int
 	filter    string
 	err       string
+	confirm   string // "session:proj/name" or "project:name"
 	width     int
 	height    int
 }
@@ -191,7 +192,25 @@ func (m panelModel) updateScan(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, fwd
 }
 
+func (m panelModel) pathMissing(project string) bool {
+	if m.svc == nil || m.svc.Cfg == nil {
+		return true
+	}
+	_, err := m.svc.Cfg.ProjectPath(project)
+	return err != nil
+}
+
 func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.confirm != "" {
+		switch msg.String() {
+		case "esc", "n", "q":
+			m.confirm = ""
+			return m, nil
+		case "enter", "y":
+			return m.confirmDelete()
+		}
+		return m, nil
+	}
 	switch msg.String() {
 	case "esc", "ctrl+c":
 		return m, tea.Quit
@@ -245,6 +264,12 @@ func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		return m.act()
+	case "d":
+		return m.askDelete()
+	case "x":
+		if m.tab == panelTabProjects {
+			return m.askDelete()
+		}
 	case "backspace":
 		if m.filter != "" {
 			m.filter = m.filter[:len(m.filter)-1]
@@ -261,6 +286,48 @@ func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m panelModel) askDelete() (tea.Model, tea.Cmd) {
+	switch m.tab {
+	case panelTabSessions:
+		if m.cursor < 0 || m.cursor >= len(m.sFiltered) {
+			return m, nil
+		}
+		it := m.sFiltered[m.cursor]
+		m.confirm = "session:" + it.Session.Project + "/" + it.Session.Name
+	case panelTabProjects:
+		if m.cursor < 0 || m.cursor >= len(m.pFiltered) {
+			return m, nil
+		}
+		name := m.pFiltered[m.cursor]
+		m.confirm = "project:" + name
+	}
+	return m, nil
+}
+
+func (m panelModel) confirmDelete() (tea.Model, tea.Cmd) {
+	c := m.confirm
+	m.confirm = ""
+	kind, rest, _ := strings.Cut(c, ":")
+	switch kind {
+	case "session":
+		if err := m.svc.RemoveSession(rest); err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		if err := m.reloadSessions(); err != nil {
+			m.err = err.Error()
+		}
+	case "project":
+		if err := m.svc.RemoveProject(rest, true); err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		m.reloadProjects()
+		_ = m.reloadSessions()
+	}
+	return m, nil
+}
+
 func (m panelModel) act() (tea.Model, tea.Cmd) {
 	switch m.tab {
 	case panelTabSessions:
@@ -269,11 +336,9 @@ func (m panelModel) act() (tea.Model, tea.Cmd) {
 		}
 		it := m.sFiltered[m.cursor]
 		ref := it.Session.Project + "/" + it.Session.Name
-		if it.Session.Kind == registry.KindShadow {
-			if _, err := m.svc.Peek(ref); err != nil {
-				m.err = err.Error()
-				return m, nil
-			}
+		if m.pathMissing(it.Session.Project) {
+			m.err = "project path missing; press d to delete this session"
+			return m, nil
 		}
 		if err := m.svc.Attach(ref); err != nil {
 			m.err = err.Error()
@@ -284,7 +349,12 @@ func (m panelModel) act() (tea.Model, tea.Cmd) {
 		if m.cursor < 0 || m.cursor >= len(m.pFiltered) {
 			return m, nil
 		}
-		if err := m.svc.SwitchProject(m.pFiltered[m.cursor]); err != nil {
+		name := m.pFiltered[m.cursor]
+		if m.pathMissing(name) {
+			m.err = "project path missing; press d to remove this project"
+			return m, nil
+		}
+		if err := m.svc.SwitchProject(name); err != nil {
 			m.err = err.Error()
 			return m, nil
 		}
@@ -324,6 +394,9 @@ func (m panelModel) View() string {
 	}
 	var b strings.Builder
 	b.WriteString(m.tabBar() + "\n")
+	if m.confirm != "" {
+		b.WriteString(errStyle.Render("delete "+m.confirm+"? [enter/y] [esc]") + "\n")
+	}
 	switch m.tab {
 	case panelTabSessions:
 		if len(m.sFiltered) == 0 {
@@ -335,8 +408,17 @@ func (m panelModel) View() string {
 				kind = "shadow"
 			}
 			line := fmt.Sprintf("%s/%s  %s  %s", it.Session.Project, it.Session.Name, kind, it.Session.Status)
+			if m.pathMissing(it.Session.Project) {
+				line += "  missing path"
+			}
 			if i == m.cursor {
-				b.WriteString(selStyle.Render("> "+line) + "\n")
+				if m.pathMissing(it.Session.Project) {
+					b.WriteString(selStyle.Render("> ") + dimStyle.Render(line) + "\n")
+				} else {
+					b.WriteString(selStyle.Render("> "+line) + "\n")
+				}
+			} else if m.pathMissing(it.Session.Project) {
+				b.WriteString("  " + dimStyle.Render(line) + "\n")
 			} else {
 				b.WriteString("  " + rowStyle(it.Session.Kind, false).Render(line) + "\n")
 			}
@@ -351,8 +433,18 @@ func (m panelModel) View() string {
 				path = m.svc.Cfg.Projects[n]
 			}
 			line := n + "  " + path
+			missing := m.pathMissing(n)
+			if missing {
+				line += "  missing path"
+			}
 			if i == m.cursor {
-				b.WriteString(selStyle.Render("> "+line) + "\n")
+				if missing {
+					b.WriteString(selStyle.Render("> ") + dimStyle.Render(line) + "\n")
+				} else {
+					b.WriteString(selStyle.Render("> "+line) + "\n")
+				}
+			} else if missing {
+				b.WriteString("  " + dimStyle.Render(line) + "\n")
 			} else {
 				b.WriteString("  " + line + "\n")
 			}
@@ -372,7 +464,7 @@ func (m panelModel) View() string {
 	if m.err != "" {
 		b.WriteString(renderError(m.err) + "\n")
 	}
-	b.WriteString(renderHelp([]string{"tab", "enter", "esc"}, m.width))
+	b.WriteString(renderHelp([]string{"tab", "enter", "d delete", "esc"}, m.width))
 	return b.String()
 }
 

@@ -316,6 +316,11 @@ WHERE id=?`,
 	return err
 }
 
+func (db *DB) UpdateProjectCwd(project, cwd string) error {
+	_, err := db.sql.Exec(`UPDATE sessions SET cwd=? WHERE project=?`, cwd, project)
+	return err
+}
+
 func nullPort(p int) any {
 	if p == 0 {
 		return nil
@@ -639,7 +644,7 @@ func (db *DB) Reconcile(panes []tmux.Pane) error {
 		}
 		p, ok := matchPane(s, panes)
 		if !ok {
-			s.Status = StatusExited
+			s.Status = StatusStopped
 			s.PanePID = 0
 			if err := db.Update(s); err != nil {
 				return err

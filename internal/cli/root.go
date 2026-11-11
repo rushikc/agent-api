@@ -412,13 +412,10 @@ func projectMv(svc *core.Service, name, dest string, yes bool) error {
 	if !confirmYes("move project "+name+" to "+dest+" (tmux sessions will be recreated)?", yes) {
 		return fmt.Errorf("aborted")
 	}
-	if err := svc.Cfg.MoveProject(name, dest); err != nil {
+	if err := svc.MoveProject(name, dest); err != nil {
 		return err
 	}
 	_ = profile.Down(svc, name, true)
-	if c := tryDaemon(svc.Cfg); c != nil {
-		_ = c.Reload()
-	}
 	fmt.Printf("moved %s -> %s\n", name, svc.Cfg.Projects[name])
 	return nil
 }

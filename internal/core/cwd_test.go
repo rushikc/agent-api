@@ -84,7 +84,7 @@ func TestSwitchProjectCreatesThenSwitches(t *testing.T) {
 				t.Fatalf("create %+v want cwd %s", c, path)
 			}
 		}
-		if c.Op == "switch-client" && c.Target == "dh-krayon" {
+		if c.Op == "switch-client" && (c.Target == "dh-krayon" || strings.HasPrefix(c.Target, "dh-krayon:")) {
 			switched = true
 		}
 	}

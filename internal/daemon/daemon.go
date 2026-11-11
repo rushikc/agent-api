@@ -87,6 +87,7 @@ func Run(cfg *config.Config, svc *core.Service) error {
 	go watchConfig(ctx, cfg, svc)
 	go handleSIGHUP(ctx, cfg, svc)
 	_ = svc.ApplyTmuxConf()
+	_ = svc.Reconcile()
 	errCh := make(chan error, 2)
 	go func() { errCh <- api.ServeUnix(ctx, srv, cfg.SocketPath()) }()
 	if cfg.API.EnableTCP {
@@ -108,6 +109,7 @@ func handleSIGHUP(ctx context.Context, cfg *config.Config, svc *core.Service) {
 		case <-ch:
 			_ = cfg.Reload()
 			_ = svc.ApplyTmuxConf()
+			_ = svc.Reconcile()
 		}
 	}
 }
@@ -137,6 +139,7 @@ func watchConfig(ctx context.Context, cfg *config.Config, svc *core.Service) {
 		case <-timer.C:
 			_ = cfg.Reload()
 			_ = svc.ApplyTmuxConf()
+			_ = svc.Reconcile()
 		case <-w.Errors:
 		}
 	}

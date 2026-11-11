@@ -540,12 +540,109 @@ func (s *Service) Peek(ref string) (string, error) {
 	return s.Tmux.CapturePane(sess.TmuxTarget, -1000)
 }
 
+func (s *Service) sessionLive(sess registry.Session) bool {
+	if sess.TmuxTarget != "" {
+		if ok, err := s.Tmux.HasPane(sess.TmuxTarget); err == nil && ok {
+			return true
+		}
+	}
+	return windowExists(s.Tmux, sessionNameFor(sess), sess.Name)
+}
+
+func sessionNameFor(sess registry.Session) string {
+	if sess.Kind == registry.KindShadow {
+		return tmux.ShadowSession(sess.Project)
+	}
+	return tmux.ProjectSession(sess.Project)
+}
+
 func (s *Service) Attach(ref string) error {
 	sess, err := s.Lookup(ref)
 	if err != nil {
 		return err
 	}
-	return s.Tmux.SwitchClient(sess.TmuxTarget)
+	if !s.sessionLive(sess) {
+		if err := s.recreateSession(sess); err != nil {
+			return err
+		}
+		sess, err = s.Lookup(ref)
+		if err != nil {
+			return err
+		}
+	}
+	target := sess.TmuxTarget
+	if target == "" {
+		target = sessionNameFor(sess) + ":" + sess.Name
+	}
+	return s.Tmux.SwitchClient(target)
+}
+
+func (s *Service) recreateSession(sess registry.Session) error {
+	cwd, err := s.Cfg.ProjectPath(sess.Project)
+	if err != nil {
+		return fmt.Errorf("project path missing: %w", err)
+	}
+	ref := sess.Project + "/" + sess.Name
+	if len(ParseArgv(sess)) > 0 {
+		if err := s.Restart(ref); err != nil {
+			return fmt.Errorf("recreate %s: %w", ref, err)
+		}
+		return nil
+	}
+	if sess.Kind == registry.KindShadow {
+		if err := s.recreateIdle(sess, cwd); err != nil {
+			return fmt.Errorf("recreate %s: %w", ref, err)
+		}
+		return nil
+	}
+	if _, err := s.NewActiveIn(sess.Project, sess.Name, cwd, nil); err != nil {
+		return fmt.Errorf("recreate %s: %w", ref, err)
+	}
+	return nil
+}
+
+func (s *Service) recreateIdle(sess registry.Session, cwd string) error {
+	name := sessionNameFor(sess)
+	has, err := s.Tmux.HasSession(name)
+	if err != nil {
+		return err
+	}
+	env := s.publicEnv(sess.Project)
+	if !has {
+		if err := s.Tmux.NewSession(tmux.SessionOpts{
+			Name: name, Window: sess.Name, Cwd: cwd, Env: env, RemainOnExit: sess.Kind == registry.KindShadow,
+		}); err != nil {
+			return err
+		}
+		s.decorateSession(name, sess.Project, cwd)
+	} else if !windowExists(s.Tmux, name, sess.Name) {
+		if err := s.Tmux.NewWindow(tmux.WindowOpts{
+			Session: name, Name: sess.Name, Cwd: cwd, Env: env, RemainOnExit: sess.Kind == registry.KindShadow,
+		}); err != nil {
+			return err
+		}
+	}
+	target, pid, err := s.paneInfo(name, sess.Name)
+	if err != nil {
+		return err
+	}
+	sess.Cwd = cwd
+	sess.TmuxTarget = target
+	sess.PanePID = pid
+	sess.Status = registry.StatusRunning
+	sess.ExitCode = nil
+	return s.DB.Update(sess)
+}
+
+func (s *Service) RemoveSession(ref string) error {
+	sess, err := s.Lookup(ref)
+	if err != nil {
+		return err
+	}
+	if sess.TmuxTarget != "" {
+		_ = s.Tmux.KillWindow(sess.TmuxTarget)
+	}
+	return s.DB.Delete(sess.ID)
 }
 
 func (s *Service) Kill(ref string) error {
@@ -746,37 +843,23 @@ func (s *Service) Jump(n int, session string) error {
 		return fmt.Errorf("not in a project session")
 	}
 	name := fmt.Sprintf("v%d", n)
-	row, err := s.DB.GetByProjectName(project, name)
-	if err != nil {
-		return fmt.Errorf("no %s in %s", name, project)
-	}
-	return s.Tmux.SwitchClient(row.TmuxTarget)
+	return s.Attach(project + "/" + name)
 }
 
 func (s *Service) SwitchProject(name string) error {
-	cwd, err := s.Cfg.ProjectPath(name)
-	if err != nil {
+	if _, err := s.Cfg.ProjectPath(name); err != nil {
 		return err
 	}
-	sess := tmux.ProjectSession(name)
-	created, err := s.ensureProjectSession(name, cwd, "v1", nil)
+	row, err := s.NewActive(name, "v1")
 	if err != nil {
 		return err
-	}
-	if !created {
-		s.decorateSession(sess, name, cwd)
-	}
-	if _, err := s.DB.GetByProjectName(name, "v1"); err != nil {
-		target, pid, perr := s.paneInfo(sess, "v1")
-		if perr == nil {
-			_, _ = s.DB.Insert(registry.Session{
-				Project: name, Name: "v1", Kind: registry.KindActive, Cwd: cwd,
-				TmuxTarget: target, PanePID: pid, CreatedAt: time.Now(), Status: registry.StatusRunning,
-			})
-		}
 	}
 	_ = s.EnsureMonitor()
-	return s.Tmux.SwitchClient(sess)
+	target := row.TmuxTarget
+	if target == "" {
+		target = tmux.ProjectSession(name)
+	}
+	return s.Tmux.SwitchClient(target)
 }
 
 func (s *Service) EnsureMain() error {

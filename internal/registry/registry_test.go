@@ -101,8 +101,8 @@ func TestReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v2.Status != StatusExited {
-		t.Fatalf("missing pane should be exited: %+v", v2)
+	if v2.Status != StatusStopped {
+		t.Fatalf("missing pane should be stopped: %+v", v2)
 	}
 }
 

@@ -442,6 +442,7 @@ func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Core != nil {
 		_ = s.Core.ApplyTmuxConf()
+		_ = s.Core.Reconcile()
 	}
 	w.WriteHeader(204)
 }

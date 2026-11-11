@@ -467,7 +467,7 @@ func (f *Fake) window(target string) *fakeWindow {
 		return nil
 	}
 	for _, w := range s.Windows {
-		if windowMatches(w, name) {
+		if windowMatches(w, name) && !w.Killed {
 			return w
 		}
 	}

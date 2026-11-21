@@ -7,6 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/rushikesh/devhub/internal/core"
+	"github.com/rushikesh/devhub/internal/janitor"
+	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/registry"
 )
 
@@ -39,6 +41,10 @@ func RunPanel(svc *core.Service) error {
 	return err
 }
 
+type panelPortsMsg struct {
+	ports []janitor.Port
+}
+
 type panelModel struct {
 	svc       *core.Service
 	tab       int
@@ -54,6 +60,7 @@ type panelModel struct {
 	confirm   string // "session:proj/name" or "project:name"
 	width     int
 	height    int
+	ports     map[string][]int
 }
 
 func newPanel(svc *core.Service) (panelModel, error) {
@@ -141,9 +148,73 @@ func (m panelModel) len() int {
 	}
 }
 
-func (m panelModel) Init() tea.Cmd { return nil }
+func (m panelModel) Init() tea.Cmd { return m.portsCmd() }
+
+func (m panelModel) listWidth() int {
+	if m.width > 0 {
+		return m.width
+	}
+	return 80
+}
+
+func (m panelModel) portsCmd() tea.Cmd {
+	svc := m.svc
+	return func() tea.Msg {
+		if svc == nil || svc.DB == nil {
+			return panelPortsMsg{}
+		}
+		rows, err := svc.DB.List(true)
+		if err != nil {
+			return panelPortsMsg{}
+		}
+		ports, err := janitor.ListPorts(rows, nil)
+		if err != nil {
+			return panelPortsMsg{}
+		}
+		return panelPortsMsg{ports: ports}
+	}
+}
+
+func (m *panelModel) applyPorts(ports []janitor.Port) {
+	next := map[string][]int{}
+	for _, p := range ports {
+		if p.Project == "" || p.Name == "" {
+			continue
+		}
+		key := p.Project + "/" + p.Name
+		next[key] = append(next[key], p.Port)
+	}
+	m.ports = next
+}
+
+func (m panelModel) sessionPorts(project, name string) []int {
+	if m.ports == nil {
+		return nil
+	}
+	return m.ports[project+"/"+name]
+}
+
+func (m panelModel) projectHasPorts(project string) bool {
+	for _, it := range m.sessions {
+		if it.Session.Project != project {
+			continue
+		}
+		if len(m.sessionPorts(it.Session.Project, it.Session.Name)) > 0 {
+			return true
+		}
+	}
+	return false
+}
 
 func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(childDoneMsg); ok {
+		m.child = nil
+		return m, nil
+	}
+	if ports, ok := msg.(panelPortsMsg); ok {
+		m.applyPorts(ports.ports)
+		return m, nil
+	}
 	if m.child != nil {
 		return m.updateChild(msg)
 	}
@@ -161,26 +232,10 @@ func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func cmdWasQuit(cmd tea.Cmd) (tea.Cmd, bool) {
-	if cmd == nil {
-		return nil, false
-	}
-	msg := cmd()
-	if _, ok := msg.(tea.QuitMsg); ok {
-		return nil, true
-	}
-	return func() tea.Msg { return msg }, false
-}
-
 func (m panelModel) updateChild(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.child.Update(msg)
 	m.child = next
-	fwd, quit := cmdWasQuit(cmd)
-	if quit {
-		m.child = nil
-		return m, nil
-	}
-	return m, fwd
+	return m, cmd
 }
 
 func (m *panelModel) switchTab(delta int) {
@@ -235,11 +290,7 @@ func (m panelModel) updateScan(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if sm, ok := next.(scanModel); ok {
 		m.scan = sm
 	}
-	fwd, quit := cmdWasQuit(cmd)
-	if quit {
-		return m, tea.Quit
-	}
-	return m, fwd
+	return m, cmd
 }
 
 func (m panelModel) pathMissing(project string) bool {
@@ -356,14 +407,20 @@ func (m panelModel) confirmDelete() (tea.Model, tea.Cmd) {
 		}
 		if err := m.reloadSessions(); err != nil {
 			m.err = err.Error()
+			return m, nil
 		}
+		return m, m.portsCmd()
 	case "project":
 		if err := m.svc.RemoveProject(rest, true); err != nil {
 			m.err = err.Error()
 			return m, nil
 		}
 		m.reloadProjects()
-		_ = m.reloadSessions()
+		if err := m.reloadSessions(); err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		return m, m.portsCmd()
 	}
 	return m, nil
 }
@@ -411,17 +468,15 @@ func (m panelModel) act() (tea.Model, tea.Cmd) {
 		}
 		switch panelActions[m.cursor].ID {
 		case "updown":
-			u := updownModel{svc: m.svc}
+			u := updownModel{svc: m.svc, embedded: true, width: m.width}
 			u.refresh()
-			u.width = m.width
 			m.child = u
 		case "janitor":
-			j := janitorModel{svc: m.svc}
+			j := janitorModel{svc: m.svc, embedded: true, width: m.width}
 			j.refresh()
-			j.width = m.width
 			m.child = j
 		case "top":
-			tp := newTop(m.svc)
+			tp := newTop(m.svc, true)
 			tp.width, tp.height = m.width, m.height
 			m.child = tp
 			return m, tp.Init()
@@ -447,71 +502,115 @@ func (m panelModel) View() string {
 	case panelTabSessions:
 		if len(m.sFiltered) == 0 {
 			b.WriteString(mutedStyle.Render("no sessions") + "\n")
+			break
 		}
+		raw := make([][]string, 0, len(m.sFiltered))
 		for i, it := range m.sFiltered {
 			kind := "active"
 			if it.Session.Kind == registry.KindShadow {
 				kind = "shadow"
 			}
-			idx := "-"
-			if it.WindowIndex >= 0 {
-				idx = fmt.Sprintf("%d", it.WindowIndex)
-			}
-			line := fmt.Sprintf("%s/%s  w%s  %s  %s", it.Session.Project, it.Session.Name, idx, kind, it.Session.Status)
-			if m.pathMissing(it.Session.Project) {
-				line += "  missing path"
-			}
+			cur := " "
 			if i == m.cursor {
-				if m.pathMissing(it.Session.Project) {
-					b.WriteString(selStyle.Render("> ") + dimStyle.Render(line) + "\n")
-				} else {
-					b.WriteString(selStyle.Render("> "+line) + "\n")
-				}
-			} else if m.pathMissing(it.Session.Project) {
-				b.WriteString("  " + dimStyle.Render(line) + "\n")
-			} else {
-				b.WriteString("  " + rowStyle(it.Session.Kind, false).Render(line) + "\n")
+				cur = ">"
 			}
+			name := it.Session.Project + "/" + it.Session.Name
+			if m.pathMissing(it.Session.Project) {
+				name += "  missing path"
+			}
+			raw = append(raw, []string{
+				cur,
+				name,
+				kind,
+				string(it.Session.Status),
+				monitor.FormatListenPorts(m.sessionPorts(it.Session.Project, it.Session.Name)),
+			})
+		}
+		aligned := alignRows(raw, 1, m.listWidth())
+		for i, cells := range aligned {
+			it := m.sFiltered[i]
+			missing := m.pathMissing(it.Session.Project)
+			st := rowStyle(it.Session.Kind, i == m.cursor)
+			if missing {
+				st = dimStyle
+			} else if i == m.cursor {
+				st = selStyle
+			}
+			cur := cells[0]
+			if i == m.cursor {
+				cur = selStyle.Render(cur)
+			}
+			name, kind, status, ports := st.Render(cells[1]), st.Render(cells[2]), st.Render(cells[3]), cells[4]
+			if strings.TrimSpace(cells[4]) != "" {
+				ports = selStyle.Render(cells[4])
+			}
+			b.WriteString(joinCells([]string{cur, name, kind, status, ports}) + "\n")
 		}
 	case panelTabProjects:
 		if len(m.pFiltered) == 0 {
 			b.WriteString(mutedStyle.Render("no projects") + "\n")
+			break
 		}
+		raw := make([][]string, 0, len(m.pFiltered))
 		for i, n := range m.pFiltered {
 			path := ""
 			if m.svc.Cfg != nil {
 				path = m.svc.Cfg.Projects[n]
 			}
+			if m.pathMissing(n) {
+				path += "  missing path"
+			}
 			count := m.runningCount(n)
-			countTxt := fmt.Sprintf("(%d)", count)
-			prefix := n + " "
-			rest := "  " + path
-			missing := m.pathMissing(n)
-			if missing {
-				rest += "  missing path"
+			dot := ""
+			if m.projectHasPorts(n) {
+				dot = "●"
 			}
-			cur := "  "
+			cur := " "
 			if i == m.cursor {
-				cur = selStyle.Render("> ")
+				cur = ">"
 			}
-			name := n
-			if i == m.cursor && !missing {
-				name = selStyle.Render(n)
+			raw = append(raw, []string{cur, n, fmt.Sprintf("(%d)", count), dot, path})
+		}
+		aligned := alignRows(raw, 4, m.listWidth())
+		for i, cells := range aligned {
+			n := m.pFiltered[i]
+			missing := m.pathMissing(n)
+			cur := cells[0]
+			if i == m.cursor {
+				cur = selStyle.Render(cur)
 			}
+			name, count, dot, path := cells[1], cells[2], cells[3], cells[4]
 			if missing {
-				b.WriteString(cur + dimStyle.Render(prefix+countTxt+rest) + "\n")
-			} else if count == 0 {
-				b.WriteString(cur + name + " " + dimStyle.Render(countTxt) + rest + "\n")
-			} else {
-				b.WriteString(cur + name + " " + countTxt + rest + "\n")
+				b.WriteString(joinCells([]string{cur, dimStyle.Render(name), dimStyle.Render(count), dimStyle.Render(dot), dimStyle.Render(path)}) + "\n")
+				continue
 			}
+			if i == m.cursor {
+				name = selStyle.Render(name)
+			}
+			if m.runningCount(n) == 0 {
+				count = dimStyle.Render(count)
+			}
+			if strings.TrimSpace(cells[3]) != "" {
+				dot = selStyle.Render(cells[3])
+			}
+			b.WriteString(joinCells([]string{cur, name, count, dot, path}) + "\n")
 		}
 	case panelTabActions:
+		raw := make([][]string, 0, len(panelActions))
 		for i, a := range panelActions {
+			cur := " "
 			if i == m.cursor {
-				b.WriteString(selStyle.Render("> "+a.Name) + "\n")
+				cur = ">"
+			}
+			raw = append(raw, []string{cur, a.Name})
+		}
+		aligned := alignRows(raw, 1, m.listWidth())
+		for i, cells := range aligned {
+			cur, name := cells[0], cells[1]
+			if i == m.cursor {
+				b.WriteString(selStyle.Render(joinCells([]string{cur, name})) + "\n")
 			} else {
-				b.WriteString("  " + a.Name + "\n")
+				b.WriteString(joinCells([]string{cur, name}) + "\n")
 			}
 		}
 	}

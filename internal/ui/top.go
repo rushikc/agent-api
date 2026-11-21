@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/table"
@@ -14,29 +15,39 @@ import (
 )
 
 func RunTop(svc *core.Service) error {
-	m := newTop(svc)
+	m := newTop(svc, false)
 	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	return err
 }
 
-type topTick time.Time
+var topGenSeq int64
 
-func topTickCmd() tea.Cmd {
-	return tea.Tick(2*time.Second, func(t time.Time) tea.Msg { return topTick(t) })
+type topTick struct{ gen int }
+
+type topDataMsg struct {
+	gen   int
+	items []core.SessionView
+	err   error
+}
+
+func topTickCmd(gen int) tea.Cmd {
+	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return topTick{gen: gen} })
 }
 
 type topModel struct {
-	svc    *core.Service
-	table  table.Model
-	items  []core.SessionView
-	sort   string
-	filter string
-	err    string
-	width  int
-	height int
+	svc      *core.Service
+	table    table.Model
+	items    []core.SessionView
+	sort     string
+	filter   string
+	err      string
+	width    int
+	height   int
+	embedded bool
+	gen      int
 }
 
-func newTop(svc *core.Service) topModel {
+func newTop(svc *core.Service, embedded bool) topModel {
 	cols := []table.Column{
 		{Title: "NAME", Width: 16},
 		{Title: "PROJECT", Width: 12},
@@ -54,19 +65,27 @@ func newTop(svc *core.Service) topModel {
 	st.Header = st.Header.Bold(true).Foreground(colorAccent)
 	st.Selected = st.Selected.Foreground(colorAccent).Bold(true)
 	t.SetStyles(st)
-	m := topModel{svc: svc, table: t, sort: "cpu"}
-	m.refresh()
-	return m
+	return topModel{
+		svc:      svc,
+		table:    t,
+		sort:     "cpu",
+		embedded: embedded,
+		gen:      int(atomic.AddInt64(&topGenSeq, 1)),
+	}
 }
 
-func (m *topModel) refresh() {
-	items, err := m.svc.List(true)
-	if err != nil {
-		m.err = err.Error()
-		return
+func (m topModel) loadCmd() tea.Cmd {
+	svc, gen := m.svc, m.gen
+	return func() tea.Msg {
+		if svc == nil {
+			return topDataMsg{gen: gen}
+		}
+		items, err := svc.List(true)
+		if err != nil {
+			return topDataMsg{gen: gen, err: err}
+		}
+		return topDataMsg{gen: gen, items: items}
 	}
-	m.items = items
-	m.apply()
 }
 
 func (m *topModel) apply() {
@@ -123,7 +142,9 @@ func (m *topModel) apply() {
 	m.table.SetRows(trows)
 }
 
-func (m topModel) Init() tea.Cmd { return topTickCmd() }
+func (m topModel) Init() tea.Cmd {
+	return tea.Batch(m.loadCmd(), topTickCmd(m.gen))
+}
 
 func (m topModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -132,12 +153,26 @@ func (m topModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.table.SetHeight(max(5, msg.Height-6))
 		return m, nil
 	case topTick:
-		m.refresh()
-		return m, topTickCmd()
+		if msg.gen != m.gen {
+			return m, nil
+		}
+		return m, tea.Batch(m.loadCmd(), topTickCmd(m.gen))
+	case topDataMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.err = msg.err.Error()
+			return m, nil
+		}
+		m.err = ""
+		m.items = msg.items
+		m.apply()
+		return m, nil
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "esc", "q", "ctrl+c":
-			return m, tea.Quit
+			return m, closeCmd(m.embedded)
 		case "c":
 			m.sort = "cpu"
 			m.apply()

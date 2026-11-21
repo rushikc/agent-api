@@ -2,8 +2,10 @@ package ui
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/rushikesh/devhub/internal/config"
@@ -12,6 +14,23 @@ import (
 	"github.com/rushikesh/devhub/internal/registry"
 	"github.com/rushikesh/devhub/internal/tmux"
 )
+
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+func stripANSI(s string) string {
+	return ansiEscape.ReplaceAllString(s, "")
+}
+
+type blockingChild struct{}
+
+func (blockingChild) Init() tea.Cmd { return nil }
+func (blockingChild) View() string  { return "child" }
+func (blockingChild) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	return blockingChild{}, func() tea.Msg {
+		time.Sleep(2 * time.Second)
+		return nil
+	}
+}
 
 func testPanel(t *testing.T) (panelModel, *core.Service, *tmux.Fake) {
 	t.Helper()
@@ -139,8 +158,8 @@ func TestPanelProjectCountRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.tab = panelTabProjects
-	view := m.View()
-	if !strings.Contains(view, "doc-mate (2)") {
+	view := stripANSI(m.View())
+	if !regexp.MustCompile(`doc-mate\s+\(2\)`).MatchString(view) {
 		t.Fatalf("missing count in %q", view)
 	}
 	if !strings.Contains(view, "other") || !strings.Contains(view, "(0)") {
@@ -216,6 +235,127 @@ func TestPanelHLSwitchWhenFilterEmpty(t *testing.T) {
 	m, _ = applyKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
 	if m.tab != panelTabSessions {
 		t.Fatalf("h with empty filter: %d", m.tab)
+	}
+}
+
+func TestPanelChildUpdateDoesNotRunTick(t *testing.T) {
+	m, svc, _ := testPanel(t)
+	tp := newTop(svc, true)
+	m.child = tp
+	start := time.Now()
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if time.Since(start) > 50*time.Millisecond {
+		t.Fatalf("top child key blocked for %s", time.Since(start))
+	}
+	_ = cmd
+	m.child = blockingChild{}
+	start = time.Now()
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if time.Since(start) > 50*time.Millisecond {
+		t.Fatalf("Update executed blocking cmd: %s", time.Since(start))
+	}
+	if cmd == nil {
+		t.Fatal("expected child cmd to be returned")
+	}
+}
+
+func TestPanelEmbeddedChildQReturnsToPanel(t *testing.T) {
+	m, svc, _ := testPanel(t)
+	m.child = newTop(svc, true)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	m = next.(panelModel)
+	if cmd == nil {
+		t.Fatal("expected close cmd")
+	}
+	msg := cmd()
+	if _, ok := msg.(tea.QuitMsg); ok {
+		t.Fatal("embedded q should not quit")
+	}
+	next, _ = m.Update(msg)
+	m = next.(panelModel)
+	if m.child != nil {
+		t.Fatal("expected return to panel")
+	}
+}
+
+func TestPanelSessionPortsRender(t *testing.T) {
+	m, svc, _ := testPanel(t)
+	if _, err := svc.NewActive("doc-mate", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.NewActive("doc-mate", "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.reloadSessions(); err != nil {
+		t.Fatal(err)
+	}
+	m.width = 120
+	m.tab = panelTabSessions
+	m.ports = map[string][]int{
+		"doc-mate/v1": {3000, 4000, 4400, 5000, 5001, 5002, 5003, 5004, 5005, 5006, 5007},
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, ":3000 :4000 :4400 +8") {
+		t.Fatalf("missing capped ports in %q", view)
+	}
+	if !strings.Contains(view, "doc-mate/web") {
+		t.Fatalf("missing web session in %q", view)
+	}
+	webLine := ""
+	for _, line := range strings.Split(view, "\n") {
+		if strings.Contains(line, "doc-mate/web") {
+			webLine = line
+			break
+		}
+	}
+	if webLine == "" {
+		t.Fatal("web line")
+	}
+	if strings.Contains(webLine, ":3000") || strings.Contains(webLine, ":4000") || strings.Contains(webLine, ":4400") {
+		t.Fatalf("web should have empty ports: %q", webLine)
+	}
+}
+
+func TestPanelSessionColumnsAlign(t *testing.T) {
+	m, svc, _ := testPanel(t)
+	if _, err := svc.NewActive("doc-mate", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.NewActive("doc-mate", "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.NewActive("other", "api"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.reloadSessions(); err != nil {
+		t.Fatal(err)
+	}
+	m.width = 120
+	m.tab = panelTabSessions
+	m.ports = map[string][]int{
+		"doc-mate/v1":  {3000},
+		"doc-mate/web": {4000},
+		"other/api":    {5000},
+	}
+	view := stripANSI(m.View())
+	var statusAt, portsAt []int
+	for _, line := range strings.Split(view, "\n") {
+		if !strings.Contains(line, "running") {
+			continue
+		}
+		statusAt = append(statusAt, strings.Index(line, "running"))
+		portsAt = append(portsAt, strings.Index(line, ":"))
+	}
+	if len(statusAt) != 3 {
+		t.Fatalf("expected 3 session lines, view %q", view)
+	}
+	for i := 1; i < len(statusAt); i++ {
+		if statusAt[i] != statusAt[0] {
+			t.Fatalf("status col %v", statusAt)
+		}
+		if portsAt[i] != portsAt[0] {
+			t.Fatalf("ports col %v", portsAt)
+		}
 	}
 }
 

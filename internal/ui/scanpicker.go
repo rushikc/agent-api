@@ -554,6 +554,8 @@ func (m scanModel) View() string {
 	if end > len(vis) {
 		end = len(vis)
 	}
+	var scanRows [][]string
+	var scanIdx []int
 	for n, vi := range vis {
 		if n < start || n >= end {
 			continue
@@ -565,16 +567,25 @@ func (m scanModel) View() string {
 		}
 		added := ""
 		if r.OrigChecked {
-			added = " added"
+			added = "added"
 		}
-		line := fmt.Sprintf("%s %-16s  %s  %s  %s  %s%s", mark, r.AddName, shortenPath(r.Repo.Path), strings.Join(r.Repo.Stack, ","), r.Repo.Branch, formatRel(time.Since(r.Repo.LastActivity)), added)
-		st := lipgloss.NewStyle()
-		cur := "  "
+		cur := " "
 		if n == m.cursor {
-			cur = "▸ "
-			st = selStyle
+			cur = ">"
 		}
-		list.WriteString(st.Render(cur+line) + "\n")
+		scanRows = append(scanRows, []string{
+			cur, mark, r.AddName, shortenPath(r.Repo.Path), strings.Join(r.Repo.Stack, ","), r.Repo.Branch, formatRel(time.Since(r.Repo.LastActivity)), added,
+		})
+		scanIdx = append(scanIdx, n)
+	}
+	aligned := alignRows(scanRows, 3, listW)
+	for i, cells := range aligned {
+		if scanIdx[i] == m.cursor {
+			for j := range cells {
+				cells[j] = selStyle.Render(cells[j])
+			}
+		}
+		list.WriteString(joinCells(cells) + "\n")
 	}
 	preview := mutedStyle.Render("select a repo")
 	if row, ok := m.current(vis); ok {

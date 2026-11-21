@@ -248,12 +248,21 @@ func (s *Service) List(all bool) ([]SessionView, error) {
 	out := make([]SessionView, 0, len(rows))
 	for _, r := range rows {
 		v := SessionView{Session: r, WindowIndex: -1}
-		if r.Status == registry.StatusRunning && r.PanePID > 0 {
-			sample := s.Sampler.Sample(int32(r.PanePID))
-			v.CPUPct = sample.CPUPct
-			v.RSSBytes = sample.RSSBytes
-			v.PIDs = sample.PIDs
+		if r.Status == registry.StatusRunning {
+			if r.PanePID <= 0 || !samplerAlive(s.Sampler, int32(r.PanePID)) {
+				if pid := panePIDFor(r, panes); pid > 0 && pid != r.PanePID {
+					r.PanePID = pid
+					_ = s.DB.Update(r)
+				}
+			}
+			if r.PanePID > 0 && s.Sampler != nil {
+				sample := s.Sampler.Sample(int32(r.PanePID))
+				v.CPUPct = sample.CPUPct
+				v.RSSBytes = sample.RSSBytes
+				v.PIDs = sample.PIDs
+			}
 		}
+		v.Session = r
 		for _, p := range panes {
 			if paneMatchesSession(p, r) {
 				v.WindowIndex = p.WindowIndex
@@ -263,6 +272,25 @@ func (s *Service) List(all bool) ([]SessionView, error) {
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+func samplerAlive(s *monitor.Sampler, pid int32) bool {
+	if pid <= 0 {
+		return false
+	}
+	if s == nil {
+		return true
+	}
+	return s.Alive(pid)
+}
+
+func panePIDFor(r registry.Session, panes []tmux.Pane) int {
+	for _, p := range panes {
+		if paneMatchesSession(p, r) && p.PID > 0 {
+			return p.PID
+		}
+	}
+	return 0
 }
 
 func paneMatchesSession(p tmux.Pane, s registry.Session) bool {
@@ -1121,7 +1149,11 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	b.WriteString("set-option -g status-left-length 40\n")
 	b.WriteString("set-option -g status-right-length 80\n")
 	b.WriteString("set-option -g status-left '#[bold,fg=black,bg=#{@color}] #{@project} #[default] '\n")
-	fmt.Fprintf(&b, "set-option -g status-right '#(%s status --short)'\n", exeQ)
+	if cfg != nil && !cfg.StatusPortsOn() {
+		fmt.Fprintf(&b, "set-option -g status-right '#(%s status --short)'\n", exeQ)
+	} else {
+		fmt.Fprintf(&b, "set-option -g status-right '#(%s status --short --session #{session_name} --window #W)'\n", exeQ)
+	}
 	b.WriteString("set-option -g window-status-format '#[fg=#{@color}]#{@project}:#W#[default]'\n")
 	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n\n")
 

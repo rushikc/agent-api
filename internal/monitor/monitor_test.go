@@ -156,6 +156,46 @@ func TestCPUShortIntervalAndTreeChange(t *testing.T) {
 	}
 }
 
+func TestFormatCPUPctPending(t *testing.T) {
+	if FormatCPUPct(-1) != "…" {
+		t.Fatalf("%q", FormatCPUPct(-1))
+	}
+	if FormatCPUPct(1.5) != "1.5" {
+		t.Fatalf("%q", FormatCPUPct(1.5))
+	}
+}
+
+func TestFormatListenPorts(t *testing.T) {
+	if FormatListenPorts(nil) != "" {
+		t.Fatal("empty")
+	}
+	got := FormatListenPorts([]int{4400, 3000, 4000, 5000, 5001, 5002, 5003, 5004, 5005, 5006, 5007})
+	if got != ":3000 :4000 :4400 +8" {
+		t.Fatal(got)
+	}
+	if FormatListenPorts([]int{4318, 5173}) != ":4318 :5173" {
+		t.Fatal(FormatListenPorts([]int{4318, 5173}))
+	}
+}
+
+func TestSamplerKeepsHistoryAcrossRoots(t *testing.T) {
+	src := fakeProc{
+		children: map[int32][]int32{1: nil, 2: nil},
+		cpu:      map[int32]float64{1: 1, 2: 2},
+		rss:      map[int32]uint64{1: 10, 2: 20},
+		start:    map[int32]int64{1: 1, 2: 1},
+	}
+	s := NewSampler(src)
+	a := s.Sample(1)
+	b := s.Sample(2)
+	if a.RSSBytes != 10 || b.RSSBytes != 20 {
+		t.Fatalf("%+v %+v", a, b)
+	}
+	if len(s.last) != 2 {
+		t.Fatalf("last %v", s.last)
+	}
+}
+
 func TestFormatShort(t *testing.T) {
 	s := FormatShort(Snapshot{Active: 3, Shadow: 2, CPUPct: 12.4, RSSBytes: 1288490188})
 	if s != "3 active | 2 shadow | 12.4% | 1.2 GB" {

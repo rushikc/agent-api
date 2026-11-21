@@ -6,10 +6,13 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/rushikesh/devhub/internal/registry"
+	"github.com/rushikesh/devhub/internal/tmux"
 )
 
 type ProcSource interface {
@@ -137,9 +140,30 @@ func SumTree(src ProcSource, last map[int32]cpuPoint, now time.Time, root int32)
 func (s *Sampler) Sample(root int32) Sample {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sample, next := SumTree(s.src, s.last, time.Now(), root)
-	s.last = next
+	now := time.Now()
+	sample, next := SumTree(s.src, s.last, now, root)
+	if s.last == nil {
+		s.last = map[int32]cpuPoint{}
+	}
+	for k, v := range next {
+		s.last[k] = v
+	}
+	for k, v := range s.last {
+		if now.Sub(v.wall) > 30*time.Second {
+			delete(s.last, k)
+		}
+	}
 	return sample
+}
+
+func (s *Sampler) Alive(pid int32) bool {
+	if s == nil || pid <= 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.src.RSS(pid)
+	return err == nil
 }
 
 func (s *Sampler) SampleMany(roots []int32) []Sample {
@@ -160,6 +184,7 @@ type SessionStats struct {
 	CPUPct   float64 `json:"cpu_pct"`
 	RSSBytes uint64  `json:"rss_bytes"`
 	UptimeS  int64   `json:"uptime_s"`
+	Ports    []int   `json:"ports,omitempty"`
 }
 
 type Snapshot struct {
@@ -230,9 +255,68 @@ func ReadSnapshot(path string) (Snapshot, error) {
 
 func FormatCPUPct(pct float64) string {
 	if pct < 0 {
-		return "-"
+		return "…"
 	}
 	return fmt.Sprintf("%.1f", pct)
+}
+
+func FormatListenPorts(ports []int) string {
+	if len(ports) == 0 {
+		return ""
+	}
+	seen := map[int]bool{}
+	var uniq []int
+	for _, p := range ports {
+		if p <= 0 || seen[p] {
+			continue
+		}
+		seen[p] = true
+		uniq = append(uniq, p)
+	}
+	sort.Ints(uniq)
+	n := len(uniq)
+	if n == 0 {
+		return ""
+	}
+	show := uniq
+	extra := 0
+	if n > 3 {
+		show = uniq[:3]
+		extra = n - 3
+	}
+	var b strings.Builder
+	for i, p := range show {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, ":%d", p)
+	}
+	if extra > 0 {
+		fmt.Fprintf(&b, " +%d", extra)
+	}
+	return b.String()
+}
+
+func FormatWindowPorts(snap Snapshot, tmuxSession, window string) string {
+	project := ""
+	if tmux.IsShadowSession(tmuxSession) {
+		project = strings.TrimPrefix(tmuxSession, tmux.ShadowPrefix)
+	} else if p, ok := tmux.ProjectFromSession(tmuxSession); ok {
+		project = p
+	}
+	if project == "" || window == "" {
+		return ""
+	}
+	for _, s := range snap.Sessions {
+		if s.Project == project && s.Name == window {
+			ports := FormatListenPorts(s.Ports)
+			if ports == "" {
+				return ""
+			}
+			return "⇅ " + ports
+		}
+	}
+	return ""
 }
 
 func FormatShort(snap Snapshot) string {

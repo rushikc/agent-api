@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/rushikesh/devhub/internal/core"
+	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/registry"
 )
 
@@ -101,10 +102,7 @@ func sessionHaystack(v core.SessionView) string {
 }
 
 func formatCPUPct(pct float64) string {
-	if pct < 0 {
-		return "-"
-	}
-	return fmt.Sprintf("%.1f", pct)
+	return monitor.FormatCPUPct(pct)
 }
 
 func formatRSS(n uint64) string {

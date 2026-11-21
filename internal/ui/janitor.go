@@ -33,6 +33,7 @@ type janitorModel struct {
 	width     int
 	filtering bool
 	filter    string
+	embedded  bool
 }
 
 var janitorTabNames = []string{"ports", "orphans", "idle"}
@@ -148,7 +149,7 @@ func (m janitorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch msg.String() {
 		case "esc", "q", "ctrl+c":
-			return m, tea.Quit
+			return m, closeCmd(m.embedded)
 		case "/":
 			if m.tab == 0 {
 				m.filtering = true
@@ -213,29 +214,56 @@ func (m janitorModel) View() string {
 			b.WriteString(mutedStyle.Render("filter: "+m.filter) + "\n")
 		}
 		ports := m.visiblePorts()
+		raw := make([][]string, 0, len(ports))
 		for i, p := range ports {
-			cur := "  "
-			st := lipgloss.NewStyle()
+			cur := " "
 			if i == m.cursor {
-				cur = "▸ "
-				st = selStyle
+				cur = ">"
 			}
-			line := fmt.Sprintf("%s:%-5d  pid %-6d  %-16s  %s", cur, p.Port, p.PID, p.Owner, p.Cmd)
-			b.WriteString(st.Render(line))
-			if p.Owner == "stale" {
-				b.WriteString(" " + dimStyle.Render("stale"))
+			raw = append(raw, []string{
+				cur,
+				fmt.Sprintf(":%d", p.Port),
+				fmt.Sprintf("%d", p.PID),
+				p.Owner,
+				p.Cmd,
+				strings.Join(p.Hosts, ","),
+			})
+		}
+		w := m.width
+		if w == 0 {
+			w = 80
+		}
+		aligned := alignRows(raw, 4, w)
+		for i, cells := range aligned {
+			if i == m.cursor {
+				cells[0] = selStyle.Render(cells[0])
+				for j := 1; j < len(cells); j++ {
+					cells[j] = selStyle.Render(cells[j])
+				}
 			}
-			b.WriteString("\n")
+			b.WriteString(joinCells(cells) + "\n")
 		}
 	case 1:
+		raw := make([][]string, 0, len(m.orphans))
 		for i, o := range m.orphans {
-			cur := "  "
-			st := lipgloss.NewStyle()
+			cur := " "
 			if i == m.cursor {
-				cur = "▸ "
-				st = selStyle
+				cur = ">"
 			}
-			b.WriteString(st.Render(fmt.Sprintf("%s%-8s pid %-6d  %s  %s", cur, o.Name, o.PID, o.Project, o.Cwd)) + "\n")
+			raw = append(raw, []string{cur, o.Name, fmt.Sprintf("%d", o.PID), o.Project, o.Cwd})
+		}
+		w := m.width
+		if w == 0 {
+			w = 80
+		}
+		aligned := alignRows(raw, 4, w)
+		for i, cells := range aligned {
+			if i == m.cursor {
+				for j := range cells {
+					cells[j] = selStyle.Render(cells[j])
+				}
+			}
+			b.WriteString(joinCells(cells) + "\n")
 		}
 	default:
 		if len(m.idle) == 0 {

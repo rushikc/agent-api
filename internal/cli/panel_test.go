@@ -51,3 +51,13 @@ func TestHoldPanelFailureSkipsWaitWithoutTMUX(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	holdPanelFailure(os.ErrInvalid)
 }
+
+func TestTouchNoArgsNeverFails(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TMUX", "")
+	cmd := newTouchCmd()
+	cmd.SetArgs(nil)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+}

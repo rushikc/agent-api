@@ -161,7 +161,36 @@ func printDoctorChecks(cfg *config.Config) {
 		fmt.Println("ps stderr:", stderr)
 	}
 	printTmuxBindingCheck(cfg)
+	printRecencyHooks()
 	printHotkeyDoctor(cfg)
+}
+
+func printRecencyHooks() {
+	cli := tmuxCLI()
+	names := []string{"after-select-window", "client-session-changed"}
+	var problems []string
+	for _, n := range names {
+		out, err := cli.ShowHooks(n)
+		if err != nil || strings.TrimSpace(out) == "" {
+			problems = append(problems, n+" missing")
+			continue
+		}
+		if !strings.Contains(out, "touch") {
+			problems = append(problems, n+" missing touch")
+		}
+		if strings.Contains(out, "#{") {
+			problems = append(problems, n+" still has #{")
+		}
+	}
+	if len(problems) == 0 {
+		fmt.Println("recency hooks: ok")
+		return
+	}
+	fmt.Println("recency hooks:")
+	for _, p := range problems {
+		fmt.Println("  -", p)
+	}
+	fmt.Println("  hint: run 'dev reload'")
 }
 
 func printHotkeyDoctor(cfg *config.Config) {

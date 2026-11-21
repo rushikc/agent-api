@@ -24,9 +24,12 @@ func TestRenderTmuxConf(t *testing.T) {
 		"set-option -g prefix C-Space",
 		"bind-key Space display-popup",
 		"devhub panel",
+		"set-hook -gu client-session-changed",
+		"set-hook -gu after-select-window",
 		"set-hook -g client-session-changed",
 		"set-hook -g after-select-window",
-		"devhub touch #{session_name}:#{window_id}",
+		"run-shell -b",
+		"' touch'",
 		"bind-key s display-popup",
 		"bind-key p display-popup",
 		"bind-key P display-popup",
@@ -42,9 +45,9 @@ func TestRenderTmuxConf(t *testing.T) {
 		"devhub gcp-ui",
 		"devhub e2e-ui",
 		"devhub alerts-ui",
-		"status --short --session #{session_name} --window #W",
+		"status --short",
 		"/usr/local/bin/devhub",
-		"jump 1 --session #{session_name}",
+		"jump 1",
 		"status-left",
 		"#{@project}",
 	} {
@@ -73,6 +76,14 @@ func TestRenderTmuxConf(t *testing.T) {
 	}
 	if contains(spaceLine, "#{") {
 		t.Fatalf("space binding must not contain #{: %s", spaceLine)
+	}
+	for _, line := range strings.Split(s, "\n") {
+		if !contains(line, "run-shell") && !contains(line, "display-popup") {
+			continue
+		}
+		if contains(line, "#{") {
+			t.Fatalf("run-shell/display-popup must not contain #{: %s", line)
+		}
 	}
 }
 

@@ -54,6 +54,7 @@ type Orphan struct {
 	RSS     uint64  `json:"rss_bytes"`
 	Age     string  `json:"age"`
 	Project string  `json:"project"`
+	Session string  `json:"session,omitempty"`
 }
 
 const IdleAfter = 2 * time.Hour
@@ -402,6 +403,17 @@ func ListOrphansAt(cfg *config.Config, sessions []registry.Session, src monitor.
 		out = append(out, Orphan{PID: p.PID, Name: p.Name, Cwd: cwd, CPUPct: p.CPUPct, RSS: p.RSS, Project: proj})
 	}
 	return out, nil
+}
+
+func ListStraySessions(sessions []tmux.Session) []Orphan {
+	var out []Orphan
+	for _, s := range sessions {
+		if tmux.IsDevhubSession(s.Name) {
+			continue
+		}
+		out = append(out, Orphan{Name: s.Name, Session: s.Name, Project: "-"})
+	}
+	return out
 }
 
 func matchProcessName(name string, names map[string]bool) bool {

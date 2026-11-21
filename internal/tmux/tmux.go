@@ -80,10 +80,12 @@ type Client interface {
 	MoveWindow(src, dstSession string) error
 	SourceFile(path string) error
 	ListKeys(table string) (string, error)
+	ShowHooks(name string) (string, error)
 	ShowOption(name string) (string, error)
 	CurrentSession() (string, error)
 	ClientName() (string, error)
 	ClientContext() (session, windowID, client string, err error)
+	KillSession(name string) error
 	SetRemainOnExit(target string, on bool) error
 	SetEnvironment(target, key, value string) error
 	SetUserOption(target, key, value string) error
@@ -115,6 +117,13 @@ func ProjectFromSession(name string) (string, bool) {
 
 func IsDevhubSession(name string) bool {
 	return strings.HasPrefix(name, SessionPrefix)
+}
+
+func RequireDevhubSessionName(name string) error {
+	if strings.TrimSpace(name) == "" || !IsDevhubSession(name) {
+		return fmt.Errorf("refusing to create non-dh session %q", name)
+	}
+	return nil
 }
 
 func IsShadowSession(name string) bool {

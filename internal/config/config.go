@@ -422,6 +422,10 @@ func (c *Config) PanelLogPath() string {
 	return filepath.Join(c.LogDir(), "panel.log")
 }
 
+func (c *Config) TouchLogPath() string {
+	return filepath.Join(c.LogDir(), "touch.log")
+}
+
 func (c *Config) HotkeyStatePath() string {
 	return filepath.Join(c.Dir(), "hotkey-state.json")
 }

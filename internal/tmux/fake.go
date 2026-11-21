@@ -28,6 +28,7 @@ type Fake struct {
 	Fail      error
 	NoServer  bool
 	Calls     []Call
+	Hooks     map[string]string
 	nextID    int
 	OmitPanes bool
 }
@@ -87,6 +88,9 @@ func (f *Fake) NewSession(opts SessionOpts) error {
 	defer f.mu.Unlock()
 	if f.Fail != nil {
 		return f.Fail
+	}
+	if err := RequireDevhubSessionName(opts.Name); err != nil {
+		return err
 	}
 	if strings.TrimSpace(opts.Cwd) == "" {
 		return fmt.Errorf("cwd is required")
@@ -229,6 +233,32 @@ func (f *Fake) SwitchClient(target string) error {
 	s.Attached = true
 	f.Current = target
 	return nil
+}
+
+func (f *Fake) KillSession(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return f.Fail
+	}
+	if _, ok := f.Sessions[name]; !ok {
+		return fmt.Errorf("no session %s", name)
+	}
+	delete(f.Sessions, name)
+	f.record(Call{Op: "kill-session", Session: name})
+	return nil
+}
+
+func (f *Fake) ShowHooks(name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return "", f.Fail
+	}
+	if f.Hooks != nil {
+		return f.Hooks[name], nil
+	}
+	return "", nil
 }
 
 func (f *Fake) KillWindow(target string) error {

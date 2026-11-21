@@ -95,10 +95,12 @@ func LookupMostRecentClient() (string, error) {
 		return name, nil
 	}
 	if strings.TrimSpace(s) == "" {
-		return "", fmt.Errorf("no attached client on -L %s", tmuxSocket())
+		return "", errNoTmuxClient
 	}
 	return "", fmt.Errorf("unparsed: %s", clip(s, 200))
 }
+
+var errNoTmuxClient = fmt.Errorf("no tmux client attached right now (open a devhub terminal)")
 
 func FormatClientLookup() string {
 	name, err := LookupMostRecentClient()
@@ -127,14 +129,10 @@ func TrustHint(running bool, stateLabel string, checkTrust bool, checkErr error)
 	if !running {
 		return ""
 	}
-	trusted := stateLabel == "true"
+	if stateLabel == "true" {
+		return ""
+	}
 	if checkErr == nil && checkTrust {
-		trusted = true
-	}
-	if checkErr == nil && !checkTrust {
-		trusted = false
-	}
-	if trusted {
 		return ""
 	}
 	return "hotkey accessibility: false after rebuild; re-enable " + LaunchdLabel + " in System Settings → Privacy & Security → Accessibility"

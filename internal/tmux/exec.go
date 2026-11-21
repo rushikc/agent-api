@@ -138,6 +138,9 @@ func (c *CLI) NewSession(opts SessionOpts) error {
 	if err := requireCwd(opts.Cwd); err != nil {
 		return err
 	}
+	if err := RequireDevhubSessionName(opts.Name); err != nil {
+		return err
+	}
 	args := []string{"new-session", "-d", "-s", opts.Name, "-c", opts.Cwd}
 	if opts.Window != "" {
 		args = append(args, "-n", opts.Window)
@@ -352,6 +355,10 @@ func (c *CLI) KillWindow(target string) error {
 	return c.run("kill-window", "-t", target)
 }
 
+func (c *CLI) KillSession(name string) error {
+	return c.run("kill-session", "-t", name)
+}
+
 func (c *CLI) RenameWindow(target, name string) error {
 	return c.run("rename-window", "-t", target, name)
 }
@@ -370,6 +377,30 @@ func (c *CLI) SourceFile(path string) error {
 		return ErrNoServer
 	}
 	return err
+}
+
+func (c *CLI) ShowHooks(name string) (string, error) {
+	out, err := c.output("show-hooks", "-g", name)
+	if err != nil && (strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "no sessions")) {
+		return "", ErrNoServer
+	}
+	return out, err
+}
+
+func (c *CLI) DisplayFormat(format string) (string, error) {
+	out, err := c.output("display-message", "-p", "-F", format)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func SplitPipe2(out string) (string, string, bool) {
+	parts := strings.SplitN(strings.TrimSpace(out), "|", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
 }
 
 func (c *CLI) ListKeys(table string) (string, error) {

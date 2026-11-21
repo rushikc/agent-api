@@ -139,3 +139,15 @@ func TestListIdleActiveNoChildStaleActivity(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestListStraySessions(t *testing.T) {
+	got := ListStraySessions([]tmux.Session{
+		{Name: "dh-main"},
+		{Name: "6"},
+		{Name: "dh-doc-mate"},
+		{Name: "7"},
+	})
+	if len(got) != 2 || got[0].Session != "6" || got[1].Session != "7" {
+		t.Fatalf("%+v", got)
+	}
+}

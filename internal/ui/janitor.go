@@ -45,6 +45,9 @@ func (m *janitorModel) refresh() {
 	var panes []tmux.Pane
 	if m.svc.Tmux != nil {
 		panes, _ = m.svc.Tmux.ListPanes()
+		if ss, err := m.svc.Tmux.ListSessions(); err == nil {
+			m.orphans = append(m.orphans, janitor.ListStraySessions(ss)...)
+		}
 	}
 	m.idle = janitor.ListIdle(rows, panes, nil, time.Time{})
 }
@@ -111,7 +114,14 @@ func (m janitorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 				if m.tab == 1 && m.cursor < len(m.orphans) {
-					_ = janitor.KillTree(m.orphans[m.cursor].PID)
+					o := m.orphans[m.cursor]
+					if o.Session != "" {
+						if m.svc.Tmux != nil {
+							_ = m.svc.Tmux.KillSession(o.Session)
+						}
+					} else {
+						_ = janitor.KillTree(o.PID)
+					}
 				}
 				if m.tab == 2 && m.cursor < len(m.idle) {
 					_ = m.svc.RemoveSession(m.idle[m.cursor].Ref)
@@ -171,6 +181,10 @@ func (m janitorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "a":
 			if m.tab == 1 && m.cursor < len(m.orphans) {
 				o := m.orphans[m.cursor]
+				if o.Session != "" {
+					m.err = "cannot adopt a tmux session"
+					break
+				}
 				_, err := janitor.Adopt(m.svc.DB, o.Project, "", o.PID, o.Cwd, o.Name)
 				if err != nil {
 					m.err = err.Error()

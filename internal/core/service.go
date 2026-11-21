@@ -1160,17 +1160,15 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	b.WriteString("set-option -g status-left-length 40\n")
 	b.WriteString("set-option -g status-right-length 80\n")
 	b.WriteString("set-option -g status-left '#[bold,fg=black,bg=#{@color}] #{@project} #[default] '\n")
-	if cfg != nil && !cfg.StatusPortsOn() {
-		fmt.Fprintf(&b, "set-option -g status-right '#(%s status --short)'\n", exeQ)
-	} else {
-		fmt.Fprintf(&b, "set-option -g status-right '#(%s status --short --session #{session_name} --window #W)'\n", exeQ)
-	}
+	fmt.Fprintf(&b, "set-option -g status-right '#(%s status --short)'\n", exeQ)
 	b.WriteString("set-option -g window-status-format '#[fg=#{@color}]#{@project}:#W#[default]'\n")
 	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n\n")
 
 	b.WriteString("# Prefix bindings (Ctrl-Space fallback). Main entry is double-tap Right Command.\n")
 	fmt.Fprintf(&b, "bind-key Space display-popup -E -w 90%% -h 80%% %s\n", Quote(exe+" panel"))
-	touchHook := Quote("run-shell -b " + exe + " touch #{session_name}:#{window_id}")
+	b.WriteString("set-hook -gu client-session-changed\n")
+	b.WriteString("set-hook -gu after-select-window\n")
+	touchHook := Quote("run-shell -b " + Quote(exe) + " touch")
 	fmt.Fprintf(&b, "set-hook -g client-session-changed %s\n", touchHook)
 	fmt.Fprintf(&b, "set-hook -g after-select-window %s\n", touchHook)
 	for _, p := range PopupBindings() {
@@ -1178,7 +1176,7 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	}
 	b.WriteString("\n")
 	for i := 1; i <= 9; i++ {
-		cmd := Quote(exe + " jump " + strconv.Itoa(i) + " --session #{session_name}")
+		cmd := Quote(exe + " jump " + strconv.Itoa(i))
 		fmt.Fprintf(&b, "bind-key %d run-shell %s\n", i, cmd)
 	}
 	return b.String()

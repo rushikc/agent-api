@@ -32,4 +32,13 @@ func TestTrustHint(t *testing.T) {
 	if got == "" || !strings.Contains(got, "Accessibility") {
 		t.Fatalf("%q", got)
 	}
+	if TrustHint(true, "true", false, nil) != "" {
+		t.Fatal("trusted state must not print rebuild hint")
+	}
+}
+
+func TestFormatClientLookupNoClient(t *testing.T) {
+	if !strings.Contains(errNoTmuxClient.Error(), "open a devhub terminal") {
+		t.Fatal(errNoTmuxClient)
+	}
 }

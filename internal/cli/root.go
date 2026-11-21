@@ -15,6 +15,7 @@ import (
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/profile"
 	"github.com/rushikesh/devhub/internal/registry"
+	"github.com/rushikesh/devhub/internal/tmux"
 	"github.com/rushikesh/devhub/internal/ui"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -368,23 +369,51 @@ func appendPanelLog(path, msg string) {
 
 func newTouchCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:    "touch <target>",
+		Use:    "touch [target]",
 		Short:  "Record last-used time for a tmux target",
 		Hidden: true,
-		Args:   cobra.ExactArgs(1),
+		Args:   cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load()
-			if err != nil {
-				return nil
-			}
-			db, err := registry.Open(cfg.DBPath())
-			if err != nil {
-				return nil
-			}
-			defer db.Close()
-			_ = db.TouchTarget(args[0])
+			runTouch(args)
 			return nil
 		},
+	}
+}
+
+func runTouch(args []string) {
+	cfg, err := config.Load()
+	if err != nil {
+		return
+	}
+	target := ""
+	if len(args) == 1 {
+		target = args[0]
+	} else if os.Getenv("TMUX") != "" {
+		out, err := tmux.New().DisplayFormat("#{session_name}|#{window_id}")
+		sess, win, ok := tmux.SplitPipe2(out)
+		if err != nil || !ok {
+			msg := "detect target"
+			if err != nil {
+				msg = err.Error()
+			} else {
+				msg = "bad display-message " + out
+			}
+			appendPanelLog(cfg.TouchLogPath(), msg)
+			return
+		}
+		target = sess + ":" + win
+	} else {
+		appendPanelLog(cfg.TouchLogPath(), "no target and not in tmux")
+		return
+	}
+	db, err := registry.Open(cfg.DBPath())
+	if err != nil {
+		appendPanelLog(cfg.TouchLogPath(), err.Error())
+		return
+	}
+	defer db.Close()
+	if err := db.TouchTarget(target); err != nil {
+		appendPanelLog(cfg.TouchLogPath(), err.Error())
 	}
 }
 
@@ -557,9 +586,25 @@ func newStatusCmd() *cobra.Command {
 				snap = monitor.Snapshot{}
 			}
 			line := monitor.FormatShort(snap)
-			if svc.Cfg.StatusPortsOn() && session != "" {
-				if seg := monitor.FormatWindowPorts(snap, session, window); seg != "" {
-					line += " " + seg
+			if svc.Cfg.StatusPortsOn() {
+				if session == "" || window == "" {
+					if os.Getenv("TMUX") != "" {
+						out, err := tmux.New().DisplayFormat("#{session_name}|#{window_name}")
+						sess, win, ok := tmux.SplitPipe2(out)
+						if err == nil && ok {
+							if session == "" {
+								session = sess
+							}
+							if window == "" {
+								window = win
+							}
+						}
+					}
+				}
+				if session != "" {
+					if seg := monitor.FormatWindowPorts(snap, session, window); seg != "" {
+						line += " " + seg
+					}
 				}
 			}
 			if short {

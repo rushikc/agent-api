@@ -55,6 +55,30 @@ func TestApplyTmuxConfSourcesOnNewServer(t *testing.T) {
 	if !strings.Contains(keys, "display-popup") || !strings.Contains(keys, "picker") {
 		t.Fatalf("prefix s should run devhub picker:\n%s", keys)
 	}
+	exe := svc.Executable()
+	for _, name := range []string{"after-select-window", "client-session-changed"} {
+		hooks, err := cli.ShowHooks(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(hooks, "touch") {
+			t.Fatalf("%s missing touch:\n%s", name, hooks)
+		}
+		if exe != "" && !strings.Contains(hooks, exe) && !strings.Contains(hooks, "devhub") {
+			t.Fatalf("%s missing exe:\n%s", name, hooks)
+		}
+		if strings.Contains(hooks, "#{") {
+			t.Fatalf("%s still has #{:\n%s", name, hooks)
+		}
+	}
+	if !strings.Contains(keys, "jump 1") {
+		t.Fatalf("jump 1 missing:\n%s", keys)
+	}
+	for _, line := range strings.Split(keys, "\n") {
+		if strings.Contains(line, "jump 1") && strings.Contains(line, "#{") {
+			t.Fatalf("jump 1 still has #{: %s", line)
+		}
+	}
 }
 
 func TestMissingPrefixBindings(t *testing.T) {

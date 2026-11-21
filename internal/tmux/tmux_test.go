@@ -5,6 +5,35 @@ import (
 	"time"
 )
 
+func TestFakeNewSessionRequiresDh(t *testing.T) {
+	f := NewFake()
+	if err := f.NewSession(SessionOpts{Name: "6", Cwd: "/tmp"}); err == nil {
+		t.Fatal("expected refuse")
+	}
+}
+
+func TestRequireDevhubSessionName(t *testing.T) {
+	if err := RequireDevhubSessionName("dh-main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RequireDevhubSessionName("6"); err == nil {
+		t.Fatal("expected refuse")
+	}
+	if err := RequireDevhubSessionName(""); err == nil {
+		t.Fatal("expected refuse empty")
+	}
+}
+
+func TestSplitPipe2(t *testing.T) {
+	a, b, ok := SplitPipe2("dh-main|@5\n")
+	if !ok || a != "dh-main" || b != "@5" {
+		t.Fatalf("%q %q %v", a, b, ok)
+	}
+	if _, _, ok := SplitPipe2("only"); ok {
+		t.Fatal("expected fail")
+	}
+}
+
 func TestParseVersion(t *testing.T) {
 	cases := []struct {
 		in          string

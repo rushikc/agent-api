@@ -177,6 +177,9 @@ func printRecencyHooks() {
 		}
 		if !strings.Contains(out, "touch") {
 			problems = append(problems, n+" missing touch")
+		} else if !strings.Contains(out, " touch\"") {
+			// run-shell runs only its first argument; touch must sit inside the quoted command.
+			problems = append(problems, n+" BROKEN (touch dropped, would loop)")
 		}
 		if strings.Contains(out, "#{") {
 			problems = append(problems, n+" still has #{")

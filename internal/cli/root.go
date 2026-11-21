@@ -36,6 +36,11 @@ func newRoot() *cobra.Command {
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			withCaller("cli")
+			if !interactiveTTY() {
+				// Hooks, run-shell and scripts must never switch clients or start daemons.
+				fmt.Fprintln(os.Stderr, "devhub: no terminal; run a subcommand (see devhub --help)")
+				return nil
+			}
 			cfg, err := config.Load()
 			if err != nil {
 				return err
@@ -654,4 +659,9 @@ func newJumpCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&session, "session", "", "tmux session name")
 	return cmd
+}
+
+// interactiveTTY reports whether both stdin and stdout are terminals.
+var interactiveTTY = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }

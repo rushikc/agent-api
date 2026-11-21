@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,6 +39,15 @@ func Run(cfg *config.Config, svc *core.Service) error {
 		return err
 	}
 	defer logf.Close()
+	lock, held, err := acquireDaemonLock(cfg)
+	if err != nil {
+		return err
+	}
+	if held {
+		// Another daemon already owns the lock; exit quietly.
+		return nil
+	}
+	defer lock.Close()
 	_, _ = fmt.Fprintf(logf, "daemon start %s\n", time.Now().Format(time.RFC3339))
 
 	if err := os.WriteFile(cfg.PidPath(), []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
@@ -224,6 +234,7 @@ func Status(cfg *config.Config) string {
 }
 
 func Stop(cfg *config.Config) error {
+	defer stopStrayDaemons()
 	b, err := os.ReadFile(cfg.PidPath())
 	if err != nil {
 		return nil
@@ -309,4 +320,52 @@ func openRotating(path string) (*os.File, error) {
 		_ = os.Rename(path, path+".1")
 	}
 	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+}
+
+// acquireDaemonLock takes an exclusive, non-blocking flock so only one daemon runs.
+// held is true when another process already owns it.
+func acquireDaemonLock(cfg *config.Config) (*os.File, bool, error) {
+	path := filepath.Join(filepath.Dir(cfg.PidPath()), "daemon.lock")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	return f, false, nil
+}
+
+// stopStrayDaemons SIGTERMs any other "<this binary> daemon" processes left behind
+// by older builds that had no single-instance lock.
+func stopStrayDaemons() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	if filepath.Base(exe) == "dev" {
+		exe = filepath.Join(filepath.Dir(exe), "devhub")
+	}
+	out, err := exec.Command("pgrep", "-f", "-x", exe+" daemon").Output()
+	if err != nil {
+		return
+	}
+	self := os.Getpid()
+	for _, f := range strings.Fields(string(out)) {
+		pid, _ := strconv.Atoi(f)
+		if pid > 1 && pid != self {
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
 }

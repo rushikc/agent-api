@@ -145,6 +145,24 @@ func ListPorts(sessions []registry.Session, src monitor.ProcSource) ([]Port, err
 	return listPortsLsof(sessions, src)
 }
 
+func ApplyPortsToSnapshot(snap *monitor.Snapshot, ports []Port) {
+	if snap == nil {
+		return
+	}
+	byRef := map[string][]int{}
+	for _, p := range ports {
+		if p.Project == "" || p.Name == "" {
+			continue
+		}
+		key := p.Project + "/" + p.Name
+		byRef[key] = append(byRef[key], p.Port)
+	}
+	for i := range snap.Sessions {
+		s := &snap.Sessions[i]
+		s.Ports = byRef[s.Project+"/"+s.Name]
+	}
+}
+
 func listPortsLsof(sessions []registry.Session, src monitor.ProcSource) ([]Port, error) {
 	cmd := exec.Command("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn")
 	b, err := cmd.Output()

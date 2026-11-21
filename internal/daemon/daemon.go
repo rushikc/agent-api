@@ -21,6 +21,7 @@ import (
 	"github.com/rushikesh/devhub/internal/e2e"
 	"github.com/rushikesh/devhub/internal/events"
 	"github.com/rushikesh/devhub/internal/gcp"
+	"github.com/rushikesh/devhub/internal/janitor"
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/profile"
 	"github.com/rushikesh/devhub/internal/scan"
@@ -76,8 +77,13 @@ func Run(cfg *config.Config, svc *core.Service) error {
 		defer lock.Close()
 	}
 	go func() {
-		_ = monitor.RunForeverHook(svc.Tmux, svc.DB, cfg.StatusPath(), 2*time.Second, ctx.Done(), func(snap monitor.Snapshot) {
-			al.ObserveSnapshot(bus, snap)
+		_ = monitor.RunForeverHook(svc.Tmux, svc.DB, cfg.StatusPath(), 2*time.Second, ctx.Done(), func(snap *monitor.Snapshot) {
+			if sessions, err := svc.DB.List(true); err == nil {
+				if ports, err := janitor.ListPorts(sessions, nil); err == nil {
+					janitor.ApplyPortsToSnapshot(snap, ports)
+				}
+			}
+			al.ObserveSnapshot(bus, *snap)
 		})
 	}()
 	go profile.Supervise(ctx, svc)

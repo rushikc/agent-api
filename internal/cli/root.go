@@ -9,6 +9,7 @@ import (
 	"github.com/rushikesh/devhub/internal/config"
 	"github.com/rushikesh/devhub/internal/core"
 	"github.com/rushikesh/devhub/internal/daemon"
+	"github.com/rushikesh/devhub/internal/janitor"
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/profile"
 	"github.com/rushikesh/devhub/internal/ui"
@@ -183,13 +184,25 @@ func newLsCmd() *cobra.Command {
 			if asJSON {
 				return printJSON(rows)
 			}
+			var ports []janitor.Port
+			if dbRows, err := svc.DB.List(true); err == nil {
+				ports, _ = janitor.ListPorts(dbRows, nil)
+			}
+			byRef := map[string][]int{}
+			for _, p := range ports {
+				if p.Project == "" || p.Name == "" {
+					continue
+				}
+				key := p.Project + "/" + p.Name
+				byRef[key] = append(byRef[key], p.Port)
+			}
 			var out [][]string
 			for _, r := range rows {
 				s := r.Session
 				cpu := monitor.FormatCPUPct(r.CPUPct)
-				out = append(out, []string{s.Project, s.Name, string(s.Kind), string(s.Status), cpu, formatRSS(r.RSSBytes), s.Command})
+				out = append(out, []string{s.Project, s.Name, string(s.Kind), string(s.Status), cpu, formatRSS(r.RSSBytes), monitor.FormatListenPorts(byRef[s.Project+"/"+s.Name]), s.Command})
 			}
-			return printTable(os.Stdout, []string{"PROJECT", "NAME", "KIND", "STATUS", "CPU%", "RSS", "COMMAND"}, out)
+			return printTable(os.Stdout, []string{"PROJECT", "NAME", "KIND", "STATUS", "CPU%", "RSS", "PORTS", "COMMAND"}, out)
 		}),
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "include exited sessions")
@@ -434,6 +447,7 @@ func projectMv(svc *core.Service, name, dest string, yes bool) error {
 
 func newStatusCmd() *cobra.Command {
 	var short bool
+	var session, window string
 	cmd := &cobra.Command{
 		Use:    "status",
 		Short:  "Print cached resource snapshot",
@@ -452,15 +466,23 @@ func newStatusCmd() *cobra.Command {
 			if err != nil {
 				snap = monitor.Snapshot{}
 			}
+			line := monitor.FormatShort(snap)
+			if svc.Cfg.StatusPortsOn() && session != "" {
+				if seg := monitor.FormatWindowPorts(snap, session, window); seg != "" {
+					line += " " + seg
+				}
+			}
 			if short {
-				fmt.Print(monitor.FormatShort(snap))
+				fmt.Print(line)
 				return nil
 			}
-			fmt.Printf("%s\n", monitor.FormatShort(snap))
+			fmt.Printf("%s\n", line)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&short, "short", false, "one-line status for tmux")
+	cmd.Flags().StringVar(&session, "session", "", "tmux session name for port segment")
+	cmd.Flags().StringVar(&window, "window", "", "tmux window name for port segment")
 	return cmd
 }
 

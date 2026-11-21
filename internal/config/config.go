@@ -150,9 +150,17 @@ type Config struct {
 	Alerts                AlertsConfig        `yaml:"alerts"`
 	Scan                  ScanConfig          `yaml:"scan,omitempty"`
 	Hotkey                HotkeyConfig        `yaml:"hotkey,omitempty"`
+	StatusPorts           *bool               `yaml:"status_ports,omitempty"`
 	path                  string
 	dir                   string
 	doc                   *yaml.Node
+}
+
+func (c *Config) StatusPortsOn() bool {
+	if c == nil || c.StatusPorts == nil {
+		return true
+	}
+	return *c.StatusPorts
 }
 
 func Dir() (string, error) {

@@ -38,7 +38,7 @@ func TestRenderTmuxConf(t *testing.T) {
 		"devhub gcp-ui",
 		"devhub e2e-ui",
 		"devhub alerts-ui",
-		"status --short",
+		"status --short --session #{session_name} --window #W",
 		"/usr/local/bin/devhub",
 		"jump 1 --session #{session_name}",
 		"status-left",

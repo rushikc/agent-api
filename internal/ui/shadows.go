@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/rushikesh/devhub/internal/core"
+	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/registry"
 )
 
@@ -332,18 +333,45 @@ func (m shadowsModel) View() string {
 		if len(m.filtered) == 0 {
 			b.WriteString(mutedStyle.Render("  no shadow processes") + "\n")
 		}
+		raw := make([][]string, 0, len(m.filtered))
 		for i, it := range m.filtered {
 			s := it.Session
-			cur := "  "
+			cur := " "
+			if i == m.cursor {
+				cur = ">"
+			}
+			up := time.Since(s.CreatedAt).Truncate(time.Second)
+			raw = append(raw, []string{
+				cur,
+				s.Project,
+				s.Name,
+				string(s.Status),
+				fmt.Sprintf("up %s", up),
+				fmt.Sprintf("rst %d", s.RestartCount),
+				monitor.FormatCPUPct(it.CPUPct),
+				formatRSS(it.RSSBytes),
+				s.Command,
+			})
+		}
+		w := m.width
+		if w == 0 {
+			w = 80
+		}
+		aligned := alignRows(raw, 8, w)
+		for i, cells := range aligned {
+			s := m.filtered[i].Session
 			st := rowStyle(s.Kind, i == m.cursor)
 			if i == m.cursor {
-				cur = "▸ "
+				st = selStyle
 			}
-			stat := statusStyle(s.Status).Render(fmt.Sprintf("%-7s", s.Status))
-			up := time.Since(s.CreatedAt).Truncate(time.Second)
-			line := fmt.Sprintf("%s%-12s %-18s %s  up %s  rst %d  cpu %s%%  %s  %s",
-				cur, s.Project, s.Name, stat, up, s.RestartCount, formatCPUPct(it.CPUPct), formatRSS(it.RSSBytes), s.Command)
-			b.WriteString(st.Render(line) + "\n")
+			cells[0] = st.Render(cells[0])
+			cells[1] = st.Render(cells[1])
+			cells[2] = st.Render(cells[2])
+			cells[3] = statusStyle(s.Status).Render(cells[3])
+			for j := 4; j < len(cells); j++ {
+				cells[j] = st.Render(cells[j])
+			}
+			b.WriteString(joinCells(cells) + "\n")
 		}
 	}
 	b.WriteString("\n" + renderError(m.err) + "\n")

@@ -373,6 +373,24 @@ func (f *Fake) ClientName() (string, error) {
 	return "", nil
 }
 
+func (f *Fake) ClientContext() (session, windowID, client string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return "", "", "", f.Fail
+	}
+	session = MainSession
+	windowID = "@0"
+	if f.Current != "" {
+		sess, win, ok := strings.Cut(f.Current, ":")
+		session = sess
+		if ok && win != "" {
+			windowID = win
+		}
+	}
+	return session, windowID, f.Client, nil
+}
+
 func (f *Fake) SetRemainOnExit(target string, on bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

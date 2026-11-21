@@ -489,3 +489,32 @@ func TestPanelFromSelectsRow(t *testing.T) {
 		t.Fatalf("unknown from should be most recent %s", unknown.sFiltered[0].Session.Name)
 	}
 }
+
+func TestResolvePanelContext(t *testing.T) {
+	fake := tmux.NewFake()
+	fake.Current = "dh-main:@5"
+	fake.Client = "/dev/ttys000"
+
+	t.Setenv("TMUX", "1")
+	from, client := ResolvePanelContext(fake, "", "")
+	if from != "dh-main:@5" || client != "/dev/ttys000" {
+		t.Fatalf("detect: from=%q client=%q", from, client)
+	}
+	from, client = ResolvePanelContext(fake, "keep:@1", "")
+	if from != "keep:@1" || client != "/dev/ttys000" {
+		t.Fatalf("only from: from=%q client=%q", from, client)
+	}
+	from, client = ResolvePanelContext(fake, "keep:@1", "/dev/keep")
+	if from != "keep:@1" || client != "/dev/keep" {
+		t.Fatalf("both: from=%q client=%q", from, client)
+	}
+
+	t.Setenv("TMUX", "")
+	from, client = ResolvePanelContext(fake, "", "")
+	if from != "" {
+		t.Fatalf("outside tmux from=%q", from)
+	}
+	if client == "" {
+		t.Fatal("expected tty fallback")
+	}
+}

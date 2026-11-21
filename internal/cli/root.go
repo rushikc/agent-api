@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/rushikesh/devhub/internal/config"
 	"github.com/rushikesh/devhub/internal/core"
@@ -15,6 +17,7 @@ import (
 	"github.com/rushikesh/devhub/internal/registry"
 	"github.com/rushikesh/devhub/internal/ui"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 func Execute() {
@@ -279,6 +282,12 @@ func newRestartCmd() *cobra.Command {
 
 func newPanelCmd() *cobra.Command {
 	var from, client string
+	run := withService(func(svc *core.Service, args []string) error {
+		withCaller("tui")
+		_ = svc.Reconcile()
+		from, client = ui.ResolvePanelContext(svc.Tmux, from, client)
+		return ui.RunPanel(svc, from, client)
+	})
 	cmd := &cobra.Command{
 		Use:   "panel",
 		Short: "Unified session, project, scan, and action popup",
@@ -293,15 +302,68 @@ Keys:
 
 h/l also switch tabs when the filter is empty. Typing still filters.
 Enter on a project always creates a new vN session (same as dev new --project).`,
-		RunE: withService(func(svc *core.Service, args []string) error {
-			withCaller("tui")
-			_ = svc.Reconcile()
-			return ui.RunPanel(svc, from, client)
-		}),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			err := run(cmd, args)
+			if err != nil {
+				holdPanelFailure(err)
+			}
+			return err
+		},
 	}
+	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
+		holdPanelFailure(err)
+		return err
+	})
 	cmd.Flags().StringVar(&from, "from", "", "tmux target of the calling window")
 	cmd.Flags().StringVar(&client, "client", "", "tmux client name for the panel pid file")
 	return cmd
+}
+
+func parsePanelFlags(args []string) (from, client string, err error) {
+	cmd := newPanelCmd()
+	if err := cmd.ParseFlags(args); err != nil {
+		return "", "", err
+	}
+	from, err = cmd.Flags().GetString("from")
+	if err != nil {
+		return "", "", err
+	}
+	client, err = cmd.Flags().GetString("client")
+	return from, client, err
+}
+
+func holdPanelFailure(err error) {
+	if err == nil {
+		return
+	}
+	msg := err.Error()
+	if cfg, e := config.Load(); e == nil {
+		appendPanelLog(cfg.PanelLogPath(), msg)
+	}
+	if os.Getenv("TMUX") == "" {
+		return
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "%s\nPress any key to close.\n", msg)
+	var b [1]byte
+	_, _ = os.Stdin.Read(b[:])
+}
+
+func appendPanelLog(path, msg string) {
+	if path == "" || msg == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), msg)
 }
 
 func newTouchCmd() *cobra.Command {

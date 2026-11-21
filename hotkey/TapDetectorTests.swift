@@ -14,6 +14,10 @@ struct TapDetectorTests {
         failed += check("pid path", panelPidPath(home: "/tmp/h", client: "/dev/ttys001") == "/tmp/h/.devhub/run/panel--dev-ttys001.pid")
         failed += check("parse pipe client", parseMostRecentClient("100|/dev/ttys001\n90|/dev/ttys000\n") == "/dev/ttys001")
         failed += check("parse underscore garbage", parseMostRecentClient("100_/dev/ttys001\n") == nil)
+        failed += check("shellQuote slash", shellQuote("/dev/ttys000") == "'/dev/ttys000'")
+        failed += check("shellQuote spaces", shellQuote("a b") == "'a b'")
+        failed += check("shellQuote quote", shellQuote("a'b") == "'a'\"'\"'b'")
+        failed += check("panel cmd quoted", panelPopupCommand(exe: "/Users/rushi/bin/devhub", from: "dh-main:@5", client: "/dev/ttys000") == "'/Users/rushi/bin/devhub' panel --from 'dh-main:@5' --client '/dev/ttys000'")
         if failed > 0 {
             FileHandle.standardError.write(Data("\(failed) Swift tap detector tests failed\n".utf8))
             exit(1)

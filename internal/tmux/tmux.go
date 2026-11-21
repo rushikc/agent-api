@@ -83,6 +83,7 @@ type Client interface {
 	ShowOption(name string) (string, error)
 	CurrentSession() (string, error)
 	ClientName() (string, error)
+	ClientContext() (session, windowID, client string, err error)
 	SetRemainOnExit(target string, on bool) error
 	SetEnvironment(target, key, value string) error
 	SetUserOption(target, key, value string) error

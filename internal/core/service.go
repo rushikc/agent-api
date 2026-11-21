@@ -1169,7 +1169,7 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n\n")
 
 	b.WriteString("# Prefix bindings (Ctrl-Space fallback). Main entry is double-tap Right Command.\n")
-	fmt.Fprintf(&b, "bind-key Space display-popup -E -w 90%% -h 80%% %s\n", Quote(exe+" panel --from #{session_name}:#{window_id} --client #{client_name}"))
+	fmt.Fprintf(&b, "bind-key Space display-popup -E -w 90%% -h 80%% %s\n", Quote(exe+" panel"))
 	touchHook := Quote("run-shell -b " + exe + " touch #{session_name}:#{window_id}")
 	fmt.Fprintf(&b, "set-hook -g client-session-changed %s\n", touchHook)
 	fmt.Fprintf(&b, "set-hook -g after-select-window %s\n", touchHook)

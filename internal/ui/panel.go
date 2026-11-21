@@ -15,6 +15,7 @@ import (
 	"github.com/rushikesh/devhub/internal/janitor"
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/registry"
+	"github.com/rushikesh/devhub/internal/tmux"
 )
 
 const (
@@ -41,13 +42,47 @@ type backMsg struct{}
 
 const backDebounce = 300 * time.Millisecond
 
+func ResolvePanelContext(tm tmux.Client, from, client string) (string, string) {
+	needFrom := from == ""
+	needClient := client == ""
+	if (needFrom || needClient) && os.Getenv("TMUX") != "" && tm != nil {
+		sess, win, name, err := tm.ClientContext()
+		if err == nil {
+			if needFrom && sess != "" && win != "" {
+				from = sess + ":" + win
+			}
+			if needClient && name != "" {
+				client = name
+			}
+		}
+	}
+	if client == "" {
+		client = processTTY()
+	}
+	return from, client
+}
+
+func processTTY() string {
+	link, err := os.Readlink("/dev/fd/0")
+	if err != nil {
+		return "/dev/tty"
+	}
+	link = strings.TrimSpace(link)
+	if strings.HasPrefix(link, "/dev/tty") || strings.HasPrefix(link, "/dev/pts/") {
+		return link
+	}
+	return "/dev/tty"
+}
+
 func RunPanel(svc *core.Service, from, client string) error {
+	var tm tmux.Client
+	if svc != nil {
+		tm = svc.Tmux
+	}
+	from, client = ResolvePanelContext(tm, from, client)
 	m, err := newPanel(svc, from)
 	if err != nil {
 		return err
-	}
-	if client == "" && svc != nil && svc.Tmux != nil {
-		client, _ = svc.Tmux.ClientName()
 	}
 	pidPath := ""
 	if client != "" && svc != nil && svc.Cfg != nil {

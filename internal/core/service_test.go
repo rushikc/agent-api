@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rushikesh/devhub/internal/config"
@@ -22,7 +23,7 @@ func TestRenderTmuxConf(t *testing.T) {
 	for _, want := range []string{
 		"set-option -g prefix C-Space",
 		"bind-key Space display-popup",
-		"devhub panel --from #{session_name}:#{window_id} --client #{client_name}",
+		"devhub panel",
 		"set-hook -g client-session-changed",
 		"set-hook -g after-select-window",
 		"devhub touch #{session_name}:#{window_id}",
@@ -56,6 +57,22 @@ func TestRenderTmuxConf(t *testing.T) {
 	}
 	if contains(s, `'dev `) || contains(s, `"dev `) {
 		t.Fatal("tmux.conf must call devhub, not the dev symlink")
+	}
+	spaceLine := ""
+	for _, line := range strings.Split(s, "\n") {
+		if contains(line, "bind-key Space ") {
+			spaceLine = line
+			break
+		}
+	}
+	if spaceLine == "" {
+		t.Fatal("missing bind-key Space")
+	}
+	if !contains(spaceLine, "panel") {
+		t.Fatalf("space binding missing panel: %s", spaceLine)
+	}
+	if contains(spaceLine, "#{") {
+		t.Fatalf("space binding must not contain #{: %s", spaceLine)
 	}
 }
 

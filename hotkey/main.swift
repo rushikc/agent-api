@@ -293,8 +293,19 @@ func openPanel() {
             openPanelLock.unlock()
         }
         let exe = devhubBin()
-        let quoted = exe.replacingOccurrences(of: "'", with: "'\"'\"'")
-        let cmd = "'\(quoted)' panel --from #{session_name}:#{window_id} --client #{client_name}"
+        var fromArg: String?
+        var clientArg: String?
+        let (cst, cout, cerr) = runTmux([
+            "display-message", "-p", "-c", client, "-F", "#{session_name}|#{window_id}|#{client_name}",
+        ])
+        if cst == 0, let ctx = parseSessionWindowClient(cout) {
+            fromArg = "\(ctx.0):\(ctx.1)"
+            clientArg = ctx.2
+        } else {
+            let msg = (cerr + cout).trimmingCharacters(in: .whitespacesAndNewlines)
+            logLine("display-message context failed: exit=\(cst) stderr=\(msg)")
+        }
+        let cmd = panelPopupCommand(exe: exe, from: fromArg, client: clientArg)
         let (st, out, err) = runTmux([
             "display-popup", "-E", "-c", client, "-w", "90%", "-h", "80%", cmd,
         ])

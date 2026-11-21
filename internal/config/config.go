@@ -418,6 +418,10 @@ func (c *Config) HotkeyLogPath() string {
 	return filepath.Join(c.LogDir(), "hotkey.log")
 }
 
+func (c *Config) PanelLogPath() string {
+	return filepath.Join(c.LogDir(), "panel.log")
+}
+
 func (c *Config) HotkeyStatePath() string {
 	return filepath.Join(c.Dir(), "hotkey-state.json")
 }

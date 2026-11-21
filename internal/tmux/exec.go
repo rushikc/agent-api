@@ -406,3 +406,15 @@ func (c *CLI) ClientName() (string, error) {
 	}
 	return strings.TrimSpace(out), nil
 }
+
+func (c *CLI) ClientContext() (session, windowID, client string, err error) {
+	out, err := c.output("display-message", "-p", "-F", "#{session_name}|#{window_id}|#{client_name}")
+	if err != nil {
+		return "", "", "", err
+	}
+	parts := strings.SplitN(strings.TrimSpace(out), "|", 3)
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return "", "", "", fmt.Errorf("bad client context %q", strings.TrimSpace(out))
+	}
+	return parts[0], parts[1], parts[2], nil
+}

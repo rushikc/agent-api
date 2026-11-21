@@ -2,10 +2,15 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/rushikesh/devhub/internal/config"
 	"github.com/rushikesh/devhub/internal/core"
 	"github.com/rushikesh/devhub/internal/janitor"
 	"github.com/rushikesh/devhub/internal/monitor"
@@ -32,12 +37,45 @@ var panelActions = []panelAction{
 	{ID: "top", Name: "RAM / CPU"},
 }
 
-func RunPanel(svc *core.Service) error {
-	m, err := newPanel(svc)
+type backMsg struct{}
+
+const backDebounce = 300 * time.Millisecond
+
+func RunPanel(svc *core.Service, from, client string) error {
+	m, err := newPanel(svc, from)
 	if err != nil {
 		return err
 	}
-	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	if client == "" && svc != nil && svc.Tmux != nil {
+		client, _ = svc.Tmux.ClientName()
+	}
+	pidPath := ""
+	if client != "" && svc != nil && svc.Cfg != nil {
+		pidPath = config.PanelPIDPath(svc.Cfg.Dir(), client)
+		_ = config.WritePanelPID(pidPath, os.Getpid())
+		defer func() { _ = config.RemovePanelPID(pidPath) }()
+	}
+	p := tea.NewProgram(m, tea.WithAltScreen())
+	usr1 := make(chan os.Signal, 1)
+	signal.Notify(usr1, syscall.SIGUSR1)
+	defer signal.Stop(usr1)
+	intc := make(chan os.Signal, 1)
+	signal.Notify(intc, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(intc)
+	go func() {
+		for range usr1 {
+			p.Send(backMsg{})
+		}
+	}()
+	go func() {
+		_, ok := <-intc
+		if !ok {
+			return
+		}
+		_ = config.RemovePanelPID(pidPath)
+		p.Quit()
+	}()
+	_, err = p.Run()
 	return err
 }
 
@@ -61,10 +99,12 @@ type panelModel struct {
 	width     int
 	height    int
 	ports     map[string][]int
+	from      string
+	startedAt time.Time
 }
 
-func newPanel(svc *core.Service) (panelModel, error) {
-	m := panelModel{svc: svc, scan: openScanFromCache(svc)}
+func newPanel(svc *core.Service, from string) (panelModel, error) {
+	m := panelModel{svc: svc, scan: openScanFromCache(svc), from: from, startedAt: time.Now()}
 	if err := m.reloadSessions(); err != nil {
 		return panelModel{}, err
 	}
@@ -77,15 +117,10 @@ func (m *panelModel) reloadSessions() error {
 	if err != nil {
 		return err
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		a, b := items[i].Session, items[j].Session
-		if a.Project != b.Project {
-			return a.Project < b.Project
-		}
-		return a.Name < b.Name
-	})
+	core.SortSessions(items, m.from)
 	m.sessions = items
 	m.applyFilter()
+	m.cursor = 0
 	return nil
 }
 
@@ -207,6 +242,12 @@ func (m panelModel) projectHasPorts(project string) bool {
 }
 
 func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(backMsg); ok {
+		if !m.startedAt.IsZero() && time.Since(m.startedAt) < backDebounce {
+			return m, nil
+		}
+		return m.goBack()
+	}
 	if _, ok := msg.(childDoneMsg); ok {
 		m.child = nil
 		return m, nil
@@ -214,6 +255,9 @@ func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if ports, ok := msg.(panelPortsMsg); ok {
 		m.applyPorts(ports.ports)
 		return m, nil
+	}
+	if k, ok := msg.(tea.KeyMsg); ok && k.String() == "esc" {
+		return m.goBack()
 	}
 	if m.child != nil {
 		return m.updateChild(msg)
@@ -230,6 +274,20 @@ func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateList(msg)
 	}
 	return m, nil
+}
+
+func (m panelModel) goBack() (tea.Model, tea.Cmd) {
+	if m.child != nil {
+		return m.updateChild(tea.KeyMsg{Type: tea.KeyEsc})
+	}
+	if m.confirm != "" {
+		m.confirm = ""
+		return m, nil
+	}
+	if m.tab == panelTabScan {
+		return m.updateScan(tea.KeyMsg{Type: tea.KeyEsc})
+	}
+	return m, tea.Quit
 }
 
 func (m panelModel) updateChild(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -304,7 +362,7 @@ func (m panelModel) pathMissing(project string) bool {
 func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.confirm != "" {
 		switch msg.String() {
-		case "esc", "n", "q":
+		case "n", "q":
 			m.confirm = ""
 			return m, nil
 		case "enter", "y":
@@ -313,7 +371,7 @@ func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch msg.String() {
-	case "esc", "ctrl+c":
+	case "ctrl+c":
 		return m, tea.Quit
 	case "q":
 		if m.filter == "" {
@@ -514,24 +572,30 @@ func (m panelModel) View() string {
 			if i == m.cursor {
 				cur = ">"
 			}
+			here := ""
+			if registry.MatchTmuxTarget(it.Session, m.from) {
+				here = "●"
+			}
 			name := it.Session.Project + "/" + it.Session.Name
 			if m.pathMissing(it.Session.Project) {
 				name += "  missing path"
 			}
 			raw = append(raw, []string{
 				cur,
+				here,
 				name,
 				kind,
 				string(it.Session.Status),
 				monitor.FormatListenPorts(m.sessionPorts(it.Session.Project, it.Session.Name)),
 			})
 		}
-		aligned := alignRows(raw, 1, m.listWidth())
+		aligned := alignRows(raw, 2, m.listWidth())
 		for i, cells := range aligned {
 			it := m.sFiltered[i]
 			missing := m.pathMissing(it.Session.Project)
+			stopped := it.Session.Status != registry.StatusRunning
 			st := rowStyle(it.Session.Kind, i == m.cursor)
-			if missing {
+			if missing || stopped {
 				st = dimStyle
 			} else if i == m.cursor {
 				st = selStyle
@@ -540,11 +604,17 @@ func (m panelModel) View() string {
 			if i == m.cursor {
 				cur = selStyle.Render(cur)
 			}
-			name, kind, status, ports := st.Render(cells[1]), st.Render(cells[2]), st.Render(cells[3]), cells[4]
-			if strings.TrimSpace(cells[4]) != "" {
-				ports = selStyle.Render(cells[4])
+			here := cells[1]
+			if strings.TrimSpace(here) != "" {
+				here = selStyle.Render(here)
 			}
-			b.WriteString(joinCells([]string{cur, name, kind, status, ports}) + "\n")
+			name, kind, status, ports := st.Render(cells[2]), st.Render(cells[3]), st.Render(cells[4]), cells[5]
+			if strings.TrimSpace(cells[5]) != "" && !stopped {
+				ports = selStyle.Render(cells[5])
+			} else {
+				ports = st.Render(cells[5])
+			}
+			b.WriteString(joinCells([]string{cur, here, name, kind, status, ports}) + "\n")
 		}
 	case panelTabProjects:
 		if len(m.pFiltered) == 0 {

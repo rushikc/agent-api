@@ -10,6 +10,8 @@ struct TapDetectorTests {
         failed += check("cmd+c chord", !chord())
         failed += check("left cmd ignored", !leftCmd())
         failed += check("held too long", !heldTooLong())
+        failed += check("sanitize tty client", sanitizeClientName("/dev/ttys001") == "-dev-ttys001")
+        failed += check("pid path", panelPidPath(home: "/tmp/h", client: "/dev/ttys001") == "/tmp/h/.devhub/run/panel--dev-ttys001.pid")
         if failed > 0 {
             FileHandle.standardError.write(Data("\(failed) Swift tap detector tests failed\n".utf8))
             exit(1)

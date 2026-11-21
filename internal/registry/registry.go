@@ -44,6 +44,7 @@ type Session struct {
 	Port         int
 	ArgvJSON     string
 	Restart      string
+	LastUsedAt   int64
 }
 
 type AuditEntry struct {
@@ -258,7 +259,62 @@ SELECT id, project, name, kind, command, cwd, tmux_target, pane_pid, created_at,
 			}
 		}
 	}
+	_ = db.sql.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
+	if v < 7 {
+		if _, err := db.sql.Exec(`ALTER TABLE sessions ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+		if _, err := db.sql.Exec(`INSERT OR IGNORE INTO schema_migrations(version) VALUES (7)`); err != nil {
+			return err
+		}
+		if err := db.backfillLastUsed(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func (db *DB) backfillLastUsed() error {
+	rows, err := db.sql.Query(`SELECT id, created_at FROM sessions WHERE last_used_at=0`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type row struct {
+		id      int64
+		created string
+	}
+	var list []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.created); err != nil {
+			return err
+		}
+		list = append(list, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range list {
+		ms := createdAtMillis(r.created)
+		if _, err := db.sql.Exec(`UPDATE sessions SET last_used_at=? WHERE id=?`, ms, r.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func createdAtMillis(created string) int64 {
+	if created == "" {
+		return time.Now().UnixMilli()
+	}
+	if t, err := time.Parse(time.RFC3339, created); err == nil {
+		return t.UnixMilli()
+	}
+	if t, err := time.Parse("2006-01-02 15:04:05", created); err == nil {
+		return t.UnixMilli()
+	}
+	return time.Now().UnixMilli()
 }
 
 func (db *DB) PutSecretName(name string) error {
@@ -295,11 +351,14 @@ func (db *DB) Insert(s Session) (int64, error) {
 	if s.Status == "" {
 		s.Status = StatusRunning
 	}
+	if s.LastUsedAt == 0 {
+		s.LastUsedAt = s.CreatedAt.UnixMilli()
+	}
 	res, err := db.sql.Exec(`
-INSERT INTO sessions (project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, restart_count, port, argv, restart)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO sessions (project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, restart_count, port, argv, restart, last_used_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.Project, s.Name, string(s.Kind), s.Command, s.Cwd, s.TmuxTarget, s.PanePID,
-		s.CreatedAt.UTC().Format(time.RFC3339), string(s.Status), s.ExitCode, s.RestartCount, nullPort(s.Port), s.ArgvJSON, s.Restart,
+		s.CreatedAt.UTC().Format(time.RFC3339), string(s.Status), s.ExitCode, s.RestartCount, nullPort(s.Port), s.ArgvJSON, s.Restart, s.LastUsedAt,
 	)
 	if err != nil {
 		return 0, err
@@ -482,7 +541,7 @@ func (db *DB) Get(id int64) (Session, error) {
 	return scanSession(db.sql.QueryRow(sessionSelect+` WHERE id=?`, id))
 }
 
-const sessionSelect = `SELECT id, project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, COALESCE(restart_count,0), COALESCE(port,0), COALESCE(argv,''), COALESCE(restart,'') FROM sessions`
+const sessionSelect = `SELECT id, project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, COALESCE(restart_count,0), COALESCE(port,0), COALESCE(argv,''), COALESCE(restart,''), COALESCE(last_used_at,0) FROM sessions`
 
 func (db *DB) List(includeExited bool) ([]Session, error) {
 	q := sessionSelect
@@ -569,7 +628,8 @@ func scanSession(row rowScanner) (Session, error) {
 	var exit sql.NullInt64
 	var restarts, port sql.NullInt64
 	var argv, restart sql.NullString
-	err := row.Scan(&s.ID, &s.Project, &s.Name, &kind, &command, &cwd, &target, &pid, &created, &status, &exit, &restarts, &port, &argv, &restart)
+	var lastUsed sql.NullInt64
+	err := row.Scan(&s.ID, &s.Project, &s.Name, &kind, &command, &cwd, &target, &pid, &created, &status, &exit, &restarts, &port, &argv, &restart, &lastUsed)
 	if err != nil {
 		return Session{}, err
 	}
@@ -594,7 +654,58 @@ func scanSession(row rowScanner) (Session, error) {
 	s.Port = int(port.Int64)
 	s.ArgvJSON = argv.String
 	s.Restart = restart.String
+	s.LastUsedAt = lastUsed.Int64
 	return s, nil
+}
+
+func MatchTmuxTarget(s Session, from string) bool {
+	if from == "" {
+		return false
+	}
+	if s.TmuxTarget == from {
+		return true
+	}
+	wantSess := expectedSession(s)
+	sess, rest, ok := strings.Cut(from, ":")
+	if !ok || sess != wantSess {
+		return false
+	}
+	wantID := windowIDFromTarget(s.TmuxTarget)
+	if wantID != "" {
+		fromID := rest
+		if !strings.HasPrefix(fromID, "@") && strings.HasPrefix(wantID, "@") {
+			fromID = "@" + fromID
+		}
+		if fromID == wantID || rest == wantID {
+			return true
+		}
+	}
+	return rest == s.Name
+}
+
+func (db *DB) TouchTarget(target string) error {
+	if target == "" {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	res, err := db.sql.Exec(`UPDATE sessions SET last_used_at=? WHERE tmux_target=?`, now, target)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	sessions, err := db.List(true)
+	if err != nil {
+		return err
+	}
+	for _, s := range sessions {
+		if MatchTmuxTarget(s, target) {
+			_, err = db.sql.Exec(`UPDATE sessions SET last_used_at=? WHERE id=?`, now, s.ID)
+			return err
+		}
+	}
+	return nil
 }
 
 func matchPane(s Session, panes []tmux.Pane) (tmux.Pane, bool) {

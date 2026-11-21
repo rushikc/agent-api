@@ -44,7 +44,7 @@ func testPanel(t *testing.T) (panelModel, *core.Service, *tmux.Fake) {
 	proj := t.TempDir()
 	cfg.Projects = map[string]string{"doc-mate": proj, "other": t.TempDir()}
 	svc := &core.Service{Cfg: cfg, Tmux: fake, DB: db, Sampler: monitor.NewSampler(nil)}
-	m, err := newPanel(svc)
+	m, err := newPanel(svc, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,3 +359,133 @@ func TestPanelSessionColumnsAlign(t *testing.T) {
 	}
 }
 
+func applyMsg(m panelModel, msg tea.Msg) (panelModel, tea.Cmd) {
+	next, cmd := m.Update(msg)
+	return next.(panelModel), cmd
+}
+
+func TestPanelGoBack(t *testing.T) {
+	m, _, _ := testPanel(t)
+	m.startedAt = time.Now().Add(-time.Second)
+
+	esc, escCmd := applyMsg(m, tea.KeyMsg{Type: tea.KeyEsc})
+	back, backCmd := applyMsg(m, backMsg{})
+	if escCmd == nil || backCmd == nil {
+		t.Fatal("top-level should quit")
+	}
+	if _, ok := escCmd().(tea.QuitMsg); !ok {
+		t.Fatal("esc should quit")
+	}
+	if _, ok := backCmd().(tea.QuitMsg); !ok {
+		t.Fatal("backMsg should quit")
+	}
+	if esc.child != nil || back.child != nil {
+		t.Fatal("top-level child")
+	}
+
+	m.confirm = "session:doc-mate/v1"
+	esc, escCmd = applyMsg(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m.confirm = "session:doc-mate/v1"
+	back, backCmd = applyMsg(m, backMsg{})
+	if esc.confirm != "" || back.confirm != "" {
+		t.Fatalf("confirm not cleared: %q %q", esc.confirm, back.confirm)
+	}
+	if escCmd != nil || backCmd != nil {
+		t.Fatal("confirm goBack should not quit")
+	}
+
+	m.confirm = ""
+	m.child = janitorModel{svc: m.svc, embedded: true}
+	esc, escCmd = applyMsg(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m.child = janitorModel{svc: m.svc, embedded: true}
+	back, backCmd = applyMsg(m, backMsg{})
+	if escCmd == nil || backCmd == nil {
+		t.Fatal("child should return childDoneMsg")
+	}
+	if _, ok := escCmd().(childDoneMsg); !ok {
+		t.Fatal("esc childDone")
+	}
+	if _, ok := backCmd().(childDoneMsg); !ok {
+		t.Fatal("back childDone")
+	}
+	esc, _ = applyMsg(esc, childDoneMsg{})
+	back, _ = applyMsg(back, childDoneMsg{})
+	if esc.child != nil || back.child != nil {
+		t.Fatal("child should pop")
+	}
+
+	m.child = nil
+	m.tab = panelTabScan
+	m.scan.mode = scanEdit
+	esc, escCmd = applyMsg(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m.scan.mode = scanEdit
+	back, backCmd = applyMsg(m, backMsg{})
+	if esc.scan.mode != scanList || back.scan.mode != scanList {
+		t.Fatalf("scan edit: %v %v", esc.scan.mode, back.scan.mode)
+	}
+	if escCmd != nil || backCmd != nil {
+		t.Fatal("scan edit should not quit")
+	}
+}
+
+func TestPanelBackDebounce(t *testing.T) {
+	m, _, _ := testPanel(t)
+	m.startedAt = time.Now()
+	m, cmd := applyMsg(m, backMsg{})
+	if cmd != nil {
+		if _, ok := cmd().(tea.QuitMsg); ok {
+			t.Fatal("debounced backMsg should not quit")
+		}
+	}
+	m, cmd = applyMsg(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd == nil {
+		t.Fatal("esc should still quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("esc should quit during debounce")
+	}
+}
+
+func TestPanelFromSelectsRow(t *testing.T) {
+	_, svc, _ := testPanel(t)
+	s1, err := svc.NewActive("doc-mate", "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := svc.NewActive("doc-mate", "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DB.TouchTarget(s2.TmuxTarget); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newPanel(svc, s1.TmuxTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.sFiltered) < 2 {
+		t.Fatalf("sessions %d", len(m.sFiltered))
+	}
+	if m.cursor != 0 {
+		t.Fatalf("cursor %d", m.cursor)
+	}
+	got := m.sFiltered[0].Session
+	if got.Name != s1.Name {
+		t.Fatalf("from row %s want %s", got.Name, s1.Name)
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "●") {
+		t.Fatalf("missing here mark: %q", view)
+	}
+
+	unknown, err := newPanel(svc, "dh-missing:@9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknown.cursor != 0 {
+		t.Fatalf("unknown from cursor %d", unknown.cursor)
+	}
+	if unknown.sFiltered[0].Session.Name != s2.Name {
+		t.Fatalf("unknown from should be most recent %s", unknown.sFiltered[0].Session.Name)
+	}
+}

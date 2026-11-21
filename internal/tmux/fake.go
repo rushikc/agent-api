@@ -23,6 +23,7 @@ type Fake struct {
 	VersionS  string
 	Sessions  map[string]*fakeSession
 	Current   string
+	Client    string
 	Sourced   []string
 	Fail      error
 	NoServer  bool
@@ -358,6 +359,18 @@ func (f *Fake) CurrentSession() (string, error) {
 		return sess, nil
 	}
 	return MainSession, nil
+}
+
+func (f *Fake) ClientName() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return "", f.Fail
+	}
+	if f.Client != "" {
+		return f.Client, nil
+	}
+	return "", nil
 }
 
 func (f *Fake) SetRemainOnExit(target string, on bool) error {

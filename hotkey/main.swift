@@ -251,6 +251,9 @@ func writeTriggerTime() {
     writeState(trusted: isTrusted(prompt: false), lastTrigger: Int(Date().timeIntervalSince1970))
 }
 
+let openPanelLock = NSLock()
+var openingClients = Set<String>()
+
 func openPanel() {
     switch mostRecentClient() {
     case .failed(let st, let msg):
@@ -260,9 +263,36 @@ func openPanel() {
         logLine("skip: no attached tmux client on -L \(tmuxSocket())")
         return
     case .client(let client):
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = panelPidPath(home: home, client: client)
+        openPanelLock.lock()
+        if let pid = readPidFile(path) {
+            if pidIsAlive(pid) {
+                openPanelLock.unlock()
+                if sendPanelBack(pid) {
+                    writeTriggerTime()
+                    logLine("back panel pid=\(pid) client \(client)")
+                } else {
+                    logLine("back failed pid=\(pid) client \(client)")
+                }
+                return
+            }
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        if openingClients.contains(client) {
+            openPanelLock.unlock()
+            return
+        }
+        openingClients.insert(client)
+        openPanelLock.unlock()
+        defer {
+            openPanelLock.lock()
+            openingClients.remove(client)
+            openPanelLock.unlock()
+        }
         let exe = devhubBin()
         let quoted = exe.replacingOccurrences(of: "'", with: "'\"'\"'")
-        let cmd = "'\(quoted)' panel"
+        let cmd = "'\(quoted)' panel --from #{session_name}:#{window_id} --client #{client_name}"
         let (st, out, err) = runTmux([
             "display-popup", "-E", "-c", client, "-w", "90%", "-h", "80%", cmd,
         ])
@@ -272,7 +302,7 @@ func openPanel() {
             return
         }
         writeTriggerTime()
-        logLine("opened panel on client \(client)")
+        logLine("open panel on client \(client)")
     }
 }
 
@@ -336,7 +366,9 @@ final class App: NSObject {
                 }
                 return
             }
-            openPanel()
+            DispatchQueue.global(qos: .userInitiated).async {
+                openPanel()
+            }
         }
     }
 

@@ -398,3 +398,11 @@ func (c *CLI) CurrentSession() (string, error) {
 	}
 	return strings.TrimSpace(out), nil
 }
+
+func (c *CLI) ClientName() (string, error) {
+	out, err := c.output("display-message", "-p", "#{client_name}")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}

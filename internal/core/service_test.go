@@ -22,7 +22,10 @@ func TestRenderTmuxConf(t *testing.T) {
 	for _, want := range []string{
 		"set-option -g prefix C-Space",
 		"bind-key Space display-popup",
-		"devhub panel",
+		"devhub panel --from #{session_name}:#{window_id} --client #{client_name}",
+		"set-hook -g client-session-changed",
+		"set-hook -g after-select-window",
+		"devhub touch #{session_name}:#{window_id}",
 		"bind-key s display-popup",
 		"bind-key p display-popup",
 		"bind-key P display-popup",

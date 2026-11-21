@@ -12,6 +12,7 @@ import (
 	"github.com/rushikesh/devhub/internal/janitor"
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/profile"
+	"github.com/rushikesh/devhub/internal/registry"
 	"github.com/rushikesh/devhub/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -90,6 +91,7 @@ func newRoot() *cobra.Command {
 		newReloadCmd(),
 		newHotkeyCmd(),
 		newExecEnvCmd(),
+		newTouchCmd(),
 	)
 	return cmd
 }
@@ -276,7 +278,8 @@ func newRestartCmd() *cobra.Command {
 }
 
 func newPanelCmd() *cobra.Command {
-	return &cobra.Command{
+	var from, client string
+	cmd := &cobra.Command{
 		Use:   "panel",
 		Short: "Unified session, project, scan, and action popup",
 		Long: `Unified session, project, scan, and action popup.
@@ -293,8 +296,33 @@ Enter on a project always creates a new vN session (same as dev new --project).`
 		RunE: withService(func(svc *core.Service, args []string) error {
 			withCaller("tui")
 			_ = svc.Reconcile()
-			return ui.RunPanel(svc)
+			return ui.RunPanel(svc, from, client)
 		}),
+	}
+	cmd.Flags().StringVar(&from, "from", "", "tmux target of the calling window")
+	cmd.Flags().StringVar(&client, "client", "", "tmux client name for the panel pid file")
+	return cmd
+}
+
+func newTouchCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "touch <target>",
+		Short:  "Record last-used time for a tmux target",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return nil
+			}
+			db, err := registry.Open(cfg.DBPath())
+			if err != nil {
+				return nil
+			}
+			defer db.Close()
+			_ = db.TouchTarget(args[0])
+			return nil
+		},
 	}
 }
 

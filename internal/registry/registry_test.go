@@ -182,3 +182,35 @@ func TestSecretNamesNeverStoreValues(t *testing.T) {
 		t.Fatalf("%v", names)
 	}
 }
+
+func TestTouchTargetAndMatch(t *testing.T) {
+	db := tempDB(t)
+	s := Session{Project: "doc-mate", Name: "v1", Kind: KindActive, TmuxTarget: "dh-doc-mate:@2", Status: StatusRunning, LastUsedAt: 10}
+	id, err := db.Insert(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastUsedAt != 10 {
+		t.Fatalf("last_used_at %d", got.LastUsedAt)
+	}
+	if !MatchTmuxTarget(got, "dh-doc-mate:@2") {
+		t.Fatal("exact target")
+	}
+	if err := db.TouchTarget("dh-doc-mate:@2"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = db.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastUsedAt <= 10 {
+		t.Fatalf("touch did not update: %d", got.LastUsedAt)
+	}
+	if err := db.TouchTarget("dh-missing:@1"); err != nil {
+		t.Fatal(err)
+	}
+}

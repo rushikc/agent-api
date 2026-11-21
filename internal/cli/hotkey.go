@@ -65,8 +65,24 @@ func newHotkeyCmd() *cobra.Command {
 			}
 			helper, herr := hotkey.FindHelper()
 			fmt.Println("helper:", orErr(helper, herr))
-			fmt.Println("running:", hotkey.Running())
-			fmt.Println("trusted:", hotkey.TrustLabel(cfg.HotkeyStatePath()))
+			running := hotkey.Running()
+			fmt.Println("running:", running)
+			label := hotkey.TrustLabel(cfg.HotkeyStatePath())
+			fmt.Println("trusted:", label)
+			if herr == nil {
+				ok, err := hotkey.HelperCheckTrust(helper)
+				if err != nil {
+					fmt.Println("check-trust:", err)
+				} else {
+					fmt.Println("check-trust:", ok)
+				}
+				if hint := hotkey.TrustHint(running, label, ok, err); hint != "" {
+					fmt.Println(hint)
+				}
+			} else if hint := hotkey.TrustHint(running, label, false, herr); hint != "" {
+				fmt.Println(hint)
+			}
+			fmt.Println(hotkey.FormatClientLookup())
 			fmt.Println("last_trigger:", lastTrigger(cfg))
 			return nil
 		},

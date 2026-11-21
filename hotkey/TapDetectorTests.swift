@@ -12,6 +12,8 @@ struct TapDetectorTests {
         failed += check("held too long", !heldTooLong())
         failed += check("sanitize tty client", sanitizeClientName("/dev/ttys001") == "-dev-ttys001")
         failed += check("pid path", panelPidPath(home: "/tmp/h", client: "/dev/ttys001") == "/tmp/h/.devhub/run/panel--dev-ttys001.pid")
+        failed += check("parse pipe client", parseMostRecentClient("100|/dev/ttys001\n90|/dev/ttys000\n") == "/dev/ttys001")
+        failed += check("parse underscore garbage", parseMostRecentClient("100_/dev/ttys001\n") == nil)
         if failed > 0 {
             FileHandle.standardError.write(Data("\(failed) Swift tap detector tests failed\n".utf8))
             exit(1)

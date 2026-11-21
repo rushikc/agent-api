@@ -24,6 +24,7 @@ func TestSwiftTapDetector(t *testing.T) {
 	cmd := exec.Command("swiftc", "-o", out,
 		filepath.Join(root, "hotkey", "TapDetector.swift"),
 		filepath.Join(root, "hotkey", "PanelPid.swift"),
+		filepath.Join(root, "hotkey", "ClientLookup.swift"),
 		filepath.Join(root, "hotkey", "TapDetectorTests.swift"),
 	)
 	cmd.Dir = root

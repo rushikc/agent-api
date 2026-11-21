@@ -46,6 +46,8 @@ func TestPlistXML(t *testing.T) {
 		"/opt/homebrew/bin/tmux",
 		"PATH",
 		"bin:/opt/homebrew/bin:/usr/local/bin",
+		"<key>LANG</key><string>en_US.UTF-8</string>",
+		"<key>LC_ALL</key><string>en_US.UTF-8</string>",
 		LaunchdLabel,
 		"/Users/test/bin/devhub-hotkey",
 	} {

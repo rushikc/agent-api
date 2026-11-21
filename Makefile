@@ -15,7 +15,8 @@ build:
 
 hotkey:
 	@mkdir -p bin
-	swiftc -O -o bin/devhub-hotkey hotkey/main.swift hotkey/TapDetector.swift hotkey/PanelPid.swift -framework Cocoa -framework ApplicationServices
+	swiftc -O -o bin/devhub-hotkey hotkey/main.swift hotkey/TapDetector.swift hotkey/PanelPid.swift hotkey/ClientLookup.swift -framework Cocoa -framework ApplicationServices
+	codesign -s - -f --identifier com.rushikesh.devhub.hotkey bin/devhub-hotkey
 
 install: build hotkey
 	@set -e; \

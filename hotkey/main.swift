@@ -185,6 +185,10 @@ func runTmux(_ args: [String]) -> (Int32, String, String) {
     let err = Pipe()
     p.standardOutput = out
     p.standardError = err
+    var env = ProcessInfo.processInfo.environment
+    env["LANG"] = "en_US.UTF-8"
+    env["LC_ALL"] = "en_US.UTF-8"
+    p.environment = env
     do {
         try p.run()
         p.waitUntilExit()
@@ -199,29 +203,24 @@ func runTmux(_ args: [String]) -> (Int32, String, String) {
 enum ClientLookup {
     case client(String)
     case none
+    case unparsed(String)
     case failed(Int32, String)
 }
 
 func mostRecentClient() -> ClientLookup {
-    let (st, out, err) = runTmux(["list-clients", "-F", "#{client_activity}\t#{client_name}"])
+    let (st, out, err) = runTmux(["list-clients", "-F", "#{client_activity}|#{client_name}"])
     if st != 0 {
         let msg = (err + out).trimmingCharacters(in: .whitespacesAndNewlines)
         return .failed(st, msg)
     }
-    var bestName: String?
-    var bestAct: Int64 = -1
-    for line in out.split(separator: "\n") {
-        let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
-        guard parts.count == 2, let act = Int64(parts[0]) else { continue }
-        if act >= bestAct {
-            bestAct = act
-            bestName = parts[1]
-        }
-    }
-    if let name = bestName, !name.isEmpty {
+    if let name = parseMostRecentClient(out) {
         return .client(name)
     }
-    return .none
+    let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty {
+        return .none
+    }
+    return .unparsed(trimmed)
 }
 
 func loadStateObject() -> [String: Any] {
@@ -261,6 +260,9 @@ func openPanel() {
         return
     case .none:
         logLine("skip: no attached tmux client on -L \(tmuxSocket())")
+        return
+    case .unparsed(let raw):
+        logLine("skip: list-clients unparsed: \(clipLog(raw))")
         return
     case .client(let client):
         let home = FileManager.default.homeDirectoryForCurrentUser.path

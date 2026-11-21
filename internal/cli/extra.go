@@ -173,10 +173,22 @@ func printHotkeyDoctor(cfg *config.Config) {
 	}
 	fmt.Println("hotkey helper:", helper)
 	fmt.Println("hotkey enabled:", cfg.Hotkey.On())
-	fmt.Println("hotkey launchd running:", hotkey.Running())
+	running := hotkey.Running()
+	fmt.Println("hotkey launchd running:", running)
 	label := hotkey.TrustLabel(cfg.HotkeyStatePath())
 	fmt.Println("hotkey accessibility:", label)
-	if label == "true" {
+	ok, terr := hotkey.HelperCheckTrust(helper)
+	if terr != nil {
+		fmt.Println("hotkey check-trust:", terr)
+	} else {
+		fmt.Println("hotkey check-trust:", ok)
+	}
+	fmt.Println(hotkey.FormatClientLookup())
+	if hint := hotkey.TrustHint(running, label, ok, terr); hint != "" {
+		fmt.Println(hint)
+		return
+	}
+	if label == "true" || ok {
 		return
 	}
 	fmt.Println("  System Settings → Privacy & Security → Accessibility")

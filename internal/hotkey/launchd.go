@@ -82,6 +82,8 @@ func PlistXML(helper, tmuxPath, logPath, pathEnv string) string {
   <dict>
     <key>PATH</key><string>%s</string>
     <key>DEVHUB_TMUX</key><string>%s</string>
+    <key>LANG</key><string>en_US.UTF-8</string>
+    <key>LC_ALL</key><string>en_US.UTF-8</string>
   </dict>
   <key>StandardOutPath</key><string>%s</string>
   <key>StandardErrorPath</key><string>%s</string>

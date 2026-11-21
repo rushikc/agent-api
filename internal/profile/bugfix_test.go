@@ -70,6 +70,39 @@ func TestInitUsesRegisteredProjectName(t *testing.T) {
 	}
 }
 
+func TestInitDoesNotOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "devhub.yaml")
+	if err := os.WriteFile(path, []byte("name: keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Init(dir, nil); err == nil {
+		t.Fatal("expected exists error")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "name: keep\n" {
+		t.Fatalf("overwrote: %s", b)
+	}
+}
+
+func TestListSortedByName(t *testing.T) {
+	cfg := config.Default()
+	a := t.TempDir()
+	z := t.TempDir()
+	m := t.TempDir()
+	cfg.Projects = map[string]string{"zeta": z, "alpha": a, "mid": m}
+	got := List(cfg)
+	if len(got) != 3 {
+		t.Fatalf("%d", len(got))
+	}
+	if got[0].Name != "alpha" || got[1].Name != "mid" || got[2].Name != "zeta" {
+		t.Fatalf("%v %v %v", got[0].Name, got[1].Name, got[2].Name)
+	}
+}
+
 func TestShouldFreePortForeign(t *testing.T) {
 	foreign := janitor.Port{Port: 3000, PID: 99, Owner: "external"}
 	if ShouldFreePort(foreign, "krayon", nil) {

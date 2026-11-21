@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -398,7 +399,11 @@ func Init(dir string, cfg *config.Config) (*Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "devhub.yaml"), b, 0o644); err != nil {
+	path := filepath.Join(dir, "devhub.yaml")
+	if _, err := os.Stat(path); err == nil {
+		return nil, fmt.Errorf("devhub.yaml already exists")
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
 		return nil, err
 	}
 	return pr, nil
@@ -421,6 +426,9 @@ func Find(cfg *config.Config, name string) (*Profile, error) {
 
 func List(cfg *config.Config) []Profile {
 	var out []Profile
+	if cfg == nil {
+		return out
+	}
 	for n, p := range cfg.Projects {
 		abs, err := config.ExpandPath(p)
 		if err != nil {
@@ -431,7 +439,11 @@ func List(cfg *config.Config) []Profile {
 			out = append(out, Profile{Name: n, Path: abs})
 			continue
 		}
+		pr.Name = n
 		out = append(out, *pr)
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Name < out[j].Name
+	})
 	return out
 }

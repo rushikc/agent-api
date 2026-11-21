@@ -1,6 +1,7 @@
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 FORCE ?=
+SIGN_ID ?= devhub-dev
 
 .PHONY: build install test lint dev fixed frontend backend e2e typecheck hotkey
 
@@ -10,26 +11,44 @@ DEVHUB_ARGS ?= daemon
 # Belt-and-suspenders: process APIs are ps/lsof (no CGO). Keep CGO off in make.
 export CGO_ENABLED := 0
 
+HOTKEY_SRCS := hotkey/main.swift hotkey/TapDetector.swift hotkey/PanelPid.swift hotkey/ClientLookup.swift
+
 build:
 	go build -o bin/devhub ./cmd/devhub
 
-hotkey:
-	@mkdir -p bin
-	swiftc -O -o bin/devhub-hotkey hotkey/main.swift hotkey/TapDetector.swift hotkey/PanelPid.swift hotkey/ClientLookup.swift -framework Cocoa -framework ApplicationServices
-	codesign -s - -f --identifier com.rushikesh.devhub.hotkey bin/devhub-hotkey
+hotkey: bin/devhub-hotkey
 
-install: build hotkey
+bin/devhub-hotkey: $(HOTKEY_SRCS)
+	@mkdir -p bin
+	swiftc -O -o $@ $(HOTKEY_SRCS) -framework Cocoa -framework ApplicationServices
+	@if security find-identity -v -p codesigning 2>/dev/null | grep -F '"$(SIGN_ID)"' >/dev/null; then \
+		codesign -s "$(SIGN_ID)" -f --identifier com.rushikesh.devhub.hotkey --timestamp=none $@; \
+	else \
+		echo 'devhub-dev signing identity not found; Accessibility will be re-requested after each rebuild. See docs/hotkey.md'; \
+		codesign -s - -f --identifier com.rushikesh.devhub.hotkey $@; \
+	fi
+
+install: build bin/devhub-hotkey
 	@set -e; \
 	if mkdir -p "$(BINDIR)" 2>/dev/null && [ -w "$(BINDIR)" ]; then dest="$(BINDIR)"; \
 	elif mkdir -p "$(HOME)/bin" && [ -w "$(HOME)/bin" ]; then dest="$(HOME)/bin"; echo "PREFIX $(BINDIR) not writable; using $$dest"; \
 	else echo "could not write $(BINDIR) or $(HOME)/bin; binary is at ./bin/devhub"; exit 1; fi; \
 	install -m 755 bin/devhub "$$dest/devhub"; \
 	echo "installed $$dest/devhub"; \
-	if [ -f bin/devhub-hotkey ]; then install -m 755 bin/devhub-hotkey "$$dest/devhub-hotkey"; echo "installed $$dest/devhub-hotkey"; fi; \
+	copy_hotkey() { \
+		d="$$1"; \
+		if [ -f "$$d/devhub-hotkey" ] && [ "$$(shasum -a 256 bin/devhub-hotkey | awk '{print $$1}')" = "$$(shasum -a 256 "$$d/devhub-hotkey" | awk '{print $$1}')" ]; then \
+			echo "devhub-hotkey up to date"; \
+		else \
+			cp -p bin/devhub-hotkey "$$d/devhub-hotkey"; \
+			echo "installed $$d/devhub-hotkey"; \
+		fi; \
+	}; \
+	copy_hotkey "$$dest"; \
 	homebin="$(HOME)/bin"; \
 	if [ "$$dest" != "$$homebin" ] && mkdir -p "$$homebin" 2>/dev/null && [ -w "$$homebin" ]; then \
 		install -m 755 bin/devhub "$$homebin/devhub"; echo "installed $$homebin/devhub"; \
-		if [ -f bin/devhub-hotkey ]; then install -m 755 bin/devhub-hotkey "$$homebin/devhub-hotkey"; echo "installed $$homebin/devhub-hotkey"; fi; \
+		copy_hotkey "$$homebin"; \
 	fi; \
 	devlink="$$dest/dev"; \
 	if [ -L "$$devlink" ]; then \

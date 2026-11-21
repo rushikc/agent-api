@@ -1,6 +1,8 @@
 package hotkey
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -92,48 +94,121 @@ func PlistXML(helper, tmuxPath, logPath, pathEnv string) string {
 `, LaunchdLabel, helper, pathEnv, tmuxPath, logPath, logPath)
 }
 
-func Install(helper, logPath string) (string, error) {
+type InstallResult struct {
+	Plist     string
+	Restarted bool
+}
+
+func plistJSON(path string) (string, error) {
+	out, err := exec.Command("plutil", "-convert", "json", "-o", "-", path).Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func plistEquivalent(path, body string) bool {
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "devhub-plist-*.xml")
+	if err != nil {
+		return false
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.WriteString(body); err != nil {
+		tmp.Close()
+		return false
+	}
+	if err := tmp.Close(); err != nil {
+		return false
+	}
+	a, err1 := plistJSON(path)
+	b, err2 := plistJSON(tmpName)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return a == b
+}
+
+func fileSHA256(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func helperChanged(helper, stamp string) bool {
+	sum, err := fileSHA256(helper)
+	if err != nil {
+		return true
+	}
+	old, err := os.ReadFile(stamp)
+	if err != nil {
+		return true
+	}
+	return strings.TrimSpace(string(old)) != sum
+}
+
+func Install(helper, logPath string) (InstallResult, error) {
+	var out InstallResult
 	if helper == "" {
 		var err error
 		helper, err = FindHelper()
 		if err != nil {
-			return "", err
+			return out, err
 		}
 	}
 	tmuxPath, err := ResolveTmux()
 	if err != nil {
-		return "", err
+		return out, err
 	}
 	plist, err := PlistPath()
 	if err != nil {
-		return "", err
+		return out, err
 	}
+	out.Plist = plist
 	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
-		return "", err
+		return out, err
 	}
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return "", err
+		return out, err
 	}
 	home, _ := os.UserHomeDir()
 	body := PlistXML(helper, tmuxPath, logPath, LaunchdPATH(home))
-	if err := os.WriteFile(plist, []byte(body), 0o644); err != nil {
-		return "", err
+	plistChanged := !plistEquivalent(plist, body)
+	if plistChanged {
+		if err := os.WriteFile(plist, []byte(body), 0o644); err != nil {
+			return out, err
+		}
+	}
+	stamp := plist + ".sha256"
+	if !plistChanged && !helperChanged(helper, stamp) && Loaded() {
+		return out, nil
 	}
 	uid := os.Getuid()
 	domain := "gui/" + strconv.Itoa(uid)
 	_ = exec.Command("launchctl", "bootout", domain+"/"+LaunchdLabel).Run()
-	if out, err := exec.Command("launchctl", "bootstrap", domain, plist).CombinedOutput(); err != nil {
-		if !strings.Contains(string(out), "Already loaded") && !strings.Contains(string(out), "service already loaded") {
-			return "", fmt.Errorf("launchctl bootstrap: %w\n%s", err, out)
+	if b, err := exec.Command("launchctl", "bootstrap", domain, plist).CombinedOutput(); err != nil {
+		if !strings.Contains(string(b), "Already loaded") && !strings.Contains(string(b), "service already loaded") {
+			return out, fmt.Errorf("launchctl bootstrap: %w\n%s", err, b)
 		}
 	}
 	_ = exec.Command("launchctl", "enable", domain+"/"+LaunchdLabel).Run()
-	if out, err := exec.Command("launchctl", "kickstart", "-k", domain+"/"+LaunchdLabel).CombinedOutput(); err != nil {
-		if !strings.Contains(string(out), "Could not find service") {
-			return "", fmt.Errorf("launchctl kickstart: %w\n%s", err, out)
+	if b, err := exec.Command("launchctl", "kickstart", "-k", domain+"/"+LaunchdLabel).CombinedOutput(); err != nil {
+		if !strings.Contains(string(b), "Could not find service") {
+			return out, fmt.Errorf("launchctl kickstart: %w\n%s", err, b)
 		}
 	}
-	return plist, nil
+	if sum, err := fileSHA256(helper); err == nil {
+		_ = os.WriteFile(stamp, []byte(sum+"\n"), 0o644)
+	}
+	out.Restarted = true
+	return out, nil
 }
 
 func Uninstall() error {
@@ -146,16 +221,29 @@ func Uninstall() error {
 	domain := "gui/" + strconv.Itoa(uid)
 	_ = exec.Command("launchctl", "bootout", domain+"/"+LaunchdLabel).Run()
 	_ = os.Remove(plist)
+	_ = os.Remove(plist + ".sha256")
 	return nil
 }
 
-func Running() bool {
+func launchctlPrint() (string, error) {
 	uid := os.Getuid()
 	out, err := exec.Command("launchctl", "print", fmt.Sprintf("gui/%d/%s", uid, LaunchdLabel)).CombinedOutput()
+	return string(out), err
+}
+
+func Loaded() bool {
+	s, err := launchctlPrint()
 	if err != nil {
 		return false
 	}
-	s := string(out)
+	return !strings.Contains(s, "Could not find service")
+}
+
+func Running() bool {
+	s, err := launchctlPrint()
+	if err != nil {
+		return false
+	}
 	return strings.Contains(s, "state = running") || strings.Contains(s, "pid = ")
 }
 

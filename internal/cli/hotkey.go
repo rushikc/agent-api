@@ -33,11 +33,15 @@ func newHotkeyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p, err := hotkey.Install(helper, cfg.HotkeyLogPath())
+			res, err := hotkey.Install(helper, cfg.HotkeyLogPath())
 			if err != nil {
 				return err
 			}
-			fmt.Println("wrote", p)
+			if !res.Restarted {
+				fmt.Println("hotkey helper up to date")
+				return nil
+			}
+			fmt.Println("wrote", res.Plist)
 			fmt.Println("tmux:", tmuxPath)
 			fmt.Println("restarted", hotkey.LaunchdLabel)
 			fmt.Println("if the helper exits, enable System Settings → Privacy & Security → Accessibility (and Input Monitoring) for", helper)
@@ -65,6 +69,9 @@ func newHotkeyCmd() *cobra.Command {
 			}
 			helper, herr := hotkey.FindHelper()
 			fmt.Println("helper:", orErr(helper, herr))
+			if herr == nil {
+				fmt.Println(hotkey.FormatHelperSignature(helper))
+			}
 			running := hotkey.Running()
 			fmt.Println("running:", running)
 			label := hotkey.TrustLabel(cfg.HotkeyStatePath())

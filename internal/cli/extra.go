@@ -172,6 +172,7 @@ func printHotkeyDoctor(cfg *config.Config) {
 		return
 	}
 	fmt.Println("hotkey helper:", helper)
+	fmt.Println(hotkey.FormatHelperSignature(helper))
 	fmt.Println("hotkey enabled:", cfg.Hotkey.On())
 	running := hotkey.Running()
 	fmt.Println("hotkey launchd running:", running)

@@ -72,6 +72,7 @@ func newRoot() *cobra.Command {
 		newDownCmd(),
 		newInitCmd(),
 		newProfileCmd(),
+		newPortCmd(),
 		newPortsCmd(),
 		newFreeCmd(),
 		newOrphansCmd(),

@@ -613,6 +613,57 @@ func newProfileCmd() *cobra.Command {
 	return cmd
 }
 
+func newPortCmd() *cobra.Command {
+	var kill bool
+	cmd := &cobra.Command{
+		Use:   "port <n>",
+		Args:  cobra.ExactArgs(1),
+		Short: "Show who is listening on a TCP port",
+		RunE: withServiceOpt(false, func(svc *core.Service, args []string) error {
+			port, err := strconv.Atoi(args[0])
+			if err != nil {
+				return err
+			}
+			rows, _ := svc.DB.List(false)
+			ports, err := janitor.ListPorts(rows, nil)
+			if err != nil {
+				return err
+			}
+			var match []janitor.Port
+			for _, p := range ports {
+				if p.Port == port {
+					match = append(match, p)
+				}
+			}
+			if len(match) == 0 {
+				return fmt.Errorf("nothing listening on :%d", port)
+			}
+			for _, p := range match {
+				fmt.Printf(":%d pid=%d cmd=%s cwd=%s owner=%s hosts=%s\n",
+					p.Port, p.PID, p.Cmd, p.Cwd, p.Owner, strings.Join(p.Hosts, ", "))
+			}
+			if !kill {
+				return nil
+			}
+			fmt.Print("kill? [y/N] ")
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			if strings.ToLower(strings.TrimSpace(line)) != "y" {
+				fmt.Println("skipped")
+				return nil
+			}
+			var last error
+			for _, p := range match {
+				if err := janitor.KillTree(p.PID); err != nil {
+					last = err
+				}
+			}
+			return last
+		}),
+	}
+	cmd.Flags().BoolVar(&kill, "kill", false, "kill the process after confirm")
+	return cmd
+}
+
 func newPortsCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{

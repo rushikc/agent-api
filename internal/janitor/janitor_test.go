@@ -34,6 +34,75 @@ func TestCanKillDenylist(t *testing.T) {
 	}
 }
 
+func TestParseListenAddr(t *testing.T) {
+	cases := []struct {
+		in   string
+		host string
+		port int
+		ok   bool
+	}{
+		{"127.0.0.1:3000", "127.0.0.1", 3000, true},
+		{"*:5000", "*", 5000, true},
+		{"[::1]:5173", "::1", 5173, true},
+		{"[fe80::1%lo0]:8080", "fe80::1%lo0", 8080, true},
+		{"TCP [::1]:5173 (LISTEN)", "::1", 5173, true},
+		{"::1", "", 0, false},
+		{"no-colon", "", 0, false},
+		{"127.0.0.1:abc", "", 0, false},
+		{"", "", 0, false},
+		{":0", "", 0, false},
+		{"127.0.0.1:65536", "", 0, false},
+	}
+	for _, c := range cases {
+		host, port, ok := parseListenAddr(c.in)
+		if host != c.host || port != c.port || ok != c.ok {
+			t.Fatalf("%q: got host=%q port=%d ok=%v want host=%q port=%d ok=%v",
+				c.in, host, port, ok, c.host, c.port, c.ok)
+		}
+	}
+}
+
+func TestMergeListenPortsDedupeIPv4IPv6(t *testing.T) {
+	rows := []listenRow{
+		{PID: 10, Cmd: "node", Host: "127.0.0.1", Port: 5173},
+		{PID: 10, Cmd: "node", Host: "::1", Port: 5173},
+		{PID: 11, Cmd: "python", Host: "*", Port: 5173},
+	}
+	out := mergeListenPorts(rows, nil, treeSrc{}, nil, []monitor.Proc{
+		{PID: 10, PPID: 50, Name: "node", Cwd: "/tmp"},
+		{PID: 11, PPID: 50, Name: "python", Cwd: "/tmp"},
+	})
+	if len(out) != 2 {
+		t.Fatalf("rows %d want 2: %+v", len(out), out)
+	}
+	if out[0].Port != 5173 || out[0].PID != 10 {
+		t.Fatalf("first %+v", out[0])
+	}
+	if len(out[0].Hosts) != 2 || out[0].Hosts[0] != "127.0.0.1" || out[0].Hosts[1] != "::1" {
+		t.Fatalf("hosts %v", out[0].Hosts)
+	}
+	if out[1].PID != 11 || len(out[1].Hosts) != 1 || out[1].Hosts[0] != "*" {
+		t.Fatalf("second %+v", out[1])
+	}
+}
+
+func TestParseLsofPCN(t *testing.T) {
+	raw := "p10\ncvite\nn127.0.0.1:5173\nn[::1]:5173\np11\ncpython\nn*:5173\n"
+	rows := parseLsofPCN(raw)
+	if len(rows) != 3 {
+		t.Fatalf("got %d %+v", len(rows), rows)
+	}
+	if rows[0].PID != 10 || rows[0].Host != "127.0.0.1" || rows[0].Port != 5173 {
+		t.Fatalf("row0 %+v", rows[0])
+	}
+	if rows[1].Host != "::1" {
+		t.Fatalf("row1 %+v", rows[1])
+	}
+	if rows[2].PID != 11 || rows[2].Cmd != "python" {
+		t.Fatalf("row2 %+v", rows[2])
+	}
+}
+
 func TestMatchSessionWalksTree(t *testing.T) {
 	src := treeSrc{ch: map[int32][]int32{100: {101, 102}, 101: {103}}}
 	sessions := []registry.Session{{ID: 1, Project: "krayon", Name: "web", PanePID: 100}}

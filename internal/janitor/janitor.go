@@ -17,13 +17,32 @@ import (
 )
 
 type Port struct {
-	Port      int    `json:"port"`
-	PID       int32  `json:"pid"`
-	Cmd       string `json:"cmd"`
-	Owner     string `json:"owner"` // session ref or "external"
-	Project   string `json:"project,omitempty"`
-	Name      string `json:"name,omitempty"`
-	SessionID int64  `json:"session_id,omitempty"`
+	Port      int      `json:"port"`
+	PID       int32    `json:"pid"`
+	Cmd       string   `json:"cmd"`
+	Owner     string   `json:"owner"` // session ref, "stale", or "external"
+	Project   string   `json:"project,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	SessionID int64    `json:"session_id,omitempty"`
+	Cwd       string   `json:"cwd,omitempty"`
+	Hosts     []string `json:"hosts,omitempty"`
+}
+
+type listenRow struct {
+	PID  int32
+	Cmd  string
+	Host string
+	Port int
+}
+
+type portPID struct {
+	Port int
+	PID  int32
+}
+
+var knownDevServers = map[string]bool{
+	"vite": true, "next": true, "webpack": true, "node": true,
+	"python": true, "python3": true,
 }
 
 type Orphan struct {
@@ -67,33 +86,155 @@ func ListPorts(sessions []registry.Session, src monitor.ProcSource) ([]Port, err
 }
 
 func listPortsLsof(sessions []registry.Session, src monitor.ProcSource) ([]Port, error) {
-	cmd := exec.Command("lsof", "-nP", "-iTCP", "-sTCP:LISTEN")
+	cmd := exec.Command("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn")
 	b, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
-	var out []Port
-	seen := map[int]bool{}
-	for _, line := range strings.Split(string(b), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 9 || fields[0] == "COMMAND" {
-			continue
-		}
-		pid, _ := strconv.Atoi(fields[1])
-		addr := fields[len(fields)-2]
-		_, portStr, ok := strings.Cut(addr, ":")
-		if !ok {
-			continue
-		}
-		port, _ := strconv.Atoi(portStr)
-		if port == 0 || seen[port] {
-			continue
-		}
-		seen[port] = true
-		owner, proj, name, sid := matchSession(int32(pid), sessions, src)
-		out = append(out, Port{Port: port, PID: int32(pid), Cmd: fields[0], Owner: owner, Project: proj, Name: name, SessionID: sid})
+	cfg, _ := config.Load()
+	return mergeListenPorts(parseLsofPCN(string(b)), sessions, src, cfg, nil), nil
+}
+
+func parseListenAddr(addr string) (host string, port int, ok bool) {
+	addr = strings.TrimSpace(addr)
+	if i := strings.Index(addr, " (LISTEN)"); i >= 0 {
+		addr = addr[:i]
 	}
-	return out, nil
+	addr = strings.TrimSpace(addr)
+	if i := strings.IndexByte(addr, ' '); i >= 0 {
+		addr = addr[i+1:]
+	}
+	i := strings.LastIndex(addr, ":")
+	if i < 0 {
+		return "", 0, false
+	}
+	host, portStr := addr[:i], addr[i+1:]
+	if strings.Count(addr, ":") > 1 && !(strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]")) {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(portStr)
+	if err != nil || n < 1 || n > 65535 {
+		return "", 0, false
+	}
+	host = strings.TrimPrefix(host, "[")
+	host = strings.TrimSuffix(host, "]")
+	return host, n, true
+}
+
+func parseLsofPCN(output string) []listenRow {
+	var out []listenRow
+	var pid int32
+	var cmd string
+	for _, line := range strings.Split(output, "\n") {
+		if line == "" {
+			continue
+		}
+		key, val := line[0], line[1:]
+		switch key {
+		case 'p':
+			n, err := strconv.Atoi(val)
+			if err != nil {
+				pid = 0
+				cmd = ""
+				continue
+			}
+			pid = int32(n)
+			cmd = ""
+		case 'c':
+			cmd = val
+		case 'n':
+			host, port, ok := parseListenAddr(val)
+			if !ok || pid == 0 {
+				continue
+			}
+			out = append(out, listenRow{PID: pid, Cmd: cmd, Host: host, Port: port})
+		}
+	}
+	return out
+}
+
+func mergeListenPorts(rows []listenRow, sessions []registry.Session, src monitor.ProcSource, cfg *config.Config, procs []monitor.Proc) []Port {
+	if procs == nil {
+		procs = monitor.ReadPS()
+	}
+	byPID := map[int32]monitor.Proc{}
+	for _, p := range procs {
+		byPID[p.PID] = p
+	}
+	seen := map[portPID]int{}
+	var out []Port
+	for _, r := range rows {
+		if r.Port == 0 {
+			continue
+		}
+		key := portPID{Port: r.Port, PID: r.PID}
+		if i, ok := seen[key]; ok {
+			out[i].Hosts = appendHost(out[i].Hosts, r.Host)
+			if out[i].Cmd == "" {
+				out[i].Cmd = r.Cmd
+			}
+			continue
+		}
+		owner, proj, name, sid := matchSession(r.PID, sessions, src)
+		pr := byPID[r.PID]
+		cwd := pr.Cwd
+		if cwd == "" {
+			cwd = monitor.CwdOf(r.PID)
+		}
+		if owner == "external" {
+			owner, proj = classifyExternal(cfg, r.Cmd, pr, cwd)
+		}
+		seen[key] = len(out)
+		out = append(out, Port{
+			Port: r.Port, PID: r.PID, Cmd: r.Cmd, Owner: owner,
+			Project: proj, Name: name, SessionID: sid, Cwd: cwd,
+			Hosts: appendHost(nil, r.Host),
+		})
+	}
+	return out
+}
+
+func appendHost(hosts []string, host string) []string {
+	if host == "" {
+		return hosts
+	}
+	for _, h := range hosts {
+		if h == host {
+			return hosts
+		}
+	}
+	return append(hosts, host)
+}
+
+func classifyExternal(cfg *config.Config, cmd string, pr monitor.Proc, cwd string) (owner, project string) {
+	proj := ""
+	if cfg != nil {
+		proj = projectForCwd(cfg, cwd)
+	}
+	if pr.PPID == 1 && (proj != "" || isKnownDevServer(cmd, pr.Name)) {
+		return "stale", proj
+	}
+	return "external", ""
+}
+
+func isKnownDevServer(cmd, name string) bool {
+	for _, s := range []string{cmd, name} {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" {
+			continue
+		}
+		if knownDevServers[s] {
+			return true
+		}
+		base := filepath.Base(s)
+		if i := strings.IndexAny(base, " \t"); i >= 0 {
+			base = base[:i]
+		}
+		if knownDevServers[base] {
+			return true
+		}
+	}
+	return false
 }
 
 func matchSession(pid int32, sessions []registry.Session, src monitor.ProcSource) (owner, project, name string, id int64) {

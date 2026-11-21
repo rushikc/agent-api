@@ -14,6 +14,7 @@ import (
 	"github.com/rushikesh/devhub/internal/config"
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/registry"
+	"github.com/rushikesh/devhub/internal/tmux"
 )
 
 type Port struct {
@@ -53,6 +54,65 @@ type Orphan struct {
 	RSS     uint64  `json:"rss_bytes"`
 	Age     string  `json:"age"`
 	Project string  `json:"project"`
+}
+
+const IdleAfter = 2 * time.Hour
+
+type IdleSession struct {
+	Ref     string        `json:"ref"`
+	Project string        `json:"project"`
+	Name    string        `json:"name"`
+	IdleFor time.Duration `json:"idle_for"`
+}
+
+func ListIdle(sessions []registry.Session, panes []tmux.Pane, src monitor.ProcSource, now time.Time) []IdleSession {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if src == nil {
+		src = &monitor.DefaultSource{}
+	}
+	var out []IdleSession
+	for _, s := range sessions {
+		if s.Kind != registry.KindActive || s.Status != registry.StatusRunning || s.PanePID <= 0 {
+			continue
+		}
+		p, ok := paneForSession(s, panes)
+		if !ok || p.Activity.IsZero() {
+			continue
+		}
+		idleFor := now.Sub(p.Activity)
+		if idleFor < IdleAfter {
+			continue
+		}
+		tree := monitor.WalkTree(src, int32(s.PanePID))
+		if len(tree) != 1 {
+			continue
+		}
+		out = append(out, IdleSession{
+			Ref:     s.Project + "/" + s.Name,
+			Project: s.Project,
+			Name:    s.Name,
+			IdleFor: idleFor,
+		})
+	}
+	return out
+}
+
+func paneForSession(s registry.Session, panes []tmux.Pane) (tmux.Pane, bool) {
+	wantSess := tmux.ProjectSession(s.Project)
+	if s.Kind == registry.KindShadow {
+		wantSess = tmux.ShadowSession(s.Project)
+	}
+	for _, p := range panes {
+		if s.TmuxTarget != "" && (p.Target == s.TmuxTarget || p.Session+":"+p.Window == s.TmuxTarget) {
+			return p, true
+		}
+		if p.Session == wantSess && p.Window == s.Name {
+			return p, true
+		}
+	}
+	return tmux.Pane{}, false
 }
 
 var denyNames = map[string]bool{

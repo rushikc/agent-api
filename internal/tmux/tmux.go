@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var ErrNoServer = errors.New("tmux: no server running")
@@ -45,15 +46,17 @@ type RespawnOpts struct {
 }
 
 type Pane struct {
-	Session    string
-	Window     string
-	WindowID   string
-	PaneID     string
-	PID        int
-	Dead       bool
-	DeadStatus int // -1 if unknown
-	Path       string
-	Target     string
+	Session     string
+	Window      string
+	WindowID    string
+	PaneID      string
+	PID         int
+	Dead        bool
+	DeadStatus  int // -1 if unknown
+	Path        string
+	Target      string
+	WindowIndex int
+	Activity    time.Time
 }
 
 type Session struct {

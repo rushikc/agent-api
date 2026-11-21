@@ -306,6 +306,16 @@ Fallback if the helper is not running: **Ctrl-Space then Space** (tmux prefix + 
 | `a` | Recent alerts |
 | `1`…`9` | Jump to `v1`…`v9` of the current project |
 
+Panel keys (inside `devhub panel`):
+
+| Key | Action |
+| --- | --- |
+| `←`/`→` or tab | Switch tabs (sessions, projects, scan, actions). `h`/`l` do the same when the filter is empty. |
+| `↑`/`↓` | Move |
+| enter | Sessions: attach. Projects: create a new `vN` session and attach. |
+| `d` | Delete |
+| esc | Close |
+
 `dev reload` rewrites `~/.devhub/tmux.conf` and sources it into the live server.
 
 Status bar: left is the project badge; right is `<n> active | <n> shadow | <cpu%> | <ram>` via cached `~/.devhub/status.json`.

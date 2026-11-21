@@ -266,6 +266,17 @@ func newPanelCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "panel",
 		Short: "Unified session, project, scan, and action popup",
+		Long: `Unified session, project, scan, and action popup.
+
+Keys:
+  ←/→ or tab switch   switch tabs (sessions, projects, scan, actions)
+  ↑/↓                 move
+  enter               open session / create new project session
+  d                   delete
+  esc                 close
+
+h/l also switch tabs when the filter is empty. Typing still filters.
+Enter on a project always creates a new vN session (same as dev new --project).`,
 		RunE: withService(func(svc *core.Service, args []string) error {
 			withCaller("tui")
 			_ = svc.Reconcile()

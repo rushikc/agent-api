@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Call struct {
@@ -47,6 +48,7 @@ type fakeWindow struct {
 	RemainOnExit bool
 	Killed       bool
 	Output       string
+	Activity     time.Time
 }
 
 func NewFake() *Fake {
@@ -155,15 +157,17 @@ func (f *Fake) ListPanes() ([]Pane, error) {
 				id = fmt.Sprintf("@%d", i)
 			}
 			out = append(out, Pane{
-				Session:    s.Name,
-				Window:     w.Name,
-				WindowID:   id,
-				PaneID:     fmt.Sprintf("%%%s-%d", s.Name, i),
-				PID:        w.PID,
-				Dead:       w.Dead,
-				DeadStatus: w.DeadStatus,
-				Path:       w.Cwd,
-				Target:     s.Name + ":" + id,
+				Session:     s.Name,
+				Window:      w.Name,
+				WindowID:    id,
+				PaneID:      fmt.Sprintf("%%%s-%d", s.Name, i),
+				PID:         w.PID,
+				Dead:        w.Dead,
+				DeadStatus:  w.DeadStatus,
+				Path:        w.Cwd,
+				Target:      s.Name + ":" + id,
+				WindowIndex: i,
+				Activity:    w.Activity,
 			})
 		}
 	}

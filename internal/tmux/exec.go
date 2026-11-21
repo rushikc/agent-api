@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type CLI struct {
@@ -232,6 +233,8 @@ func (c *CLI) ListPanes() ([]Pane, error) {
 		"#{pane_dead_status}",
 		"#{pane_current_path}",
 		"#{session_name}:#{window_name}",
+		"#{window_index}",
+		"#{window_activity}",
 	}, "\t")
 	out, err := c.output("list-panes", "-a", "-F", format)
 	if err != nil {
@@ -274,7 +277,7 @@ func parsePane(line string) (Pane, error) {
 			status = n
 		}
 	}
-	return Pane{
+	p := Pane{
 		Session:    parts[0],
 		Window:     parts[1],
 		WindowID:   parts[2],
@@ -284,7 +287,16 @@ func parsePane(line string) (Pane, error) {
 		DeadStatus: status,
 		Path:       parts[7],
 		Target:     parts[0] + ":" + parts[2],
-	}, nil
+	}
+	if len(parts) >= 10 {
+		p.WindowIndex, _ = strconv.Atoi(parts[9])
+	}
+	if len(parts) >= 11 && parts[10] != "" {
+		if n, err := strconv.ParseInt(parts[10], 10, 64); err == nil && n > 0 {
+			p.Activity = time.Unix(n, 0)
+		}
+	}
+	return p, nil
 }
 
 func (c *CLI) ListSessions() ([]Session, error) {

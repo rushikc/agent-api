@@ -229,10 +229,11 @@ func (s *Service) Reconcile() error {
 }
 
 type SessionView struct {
-	Session  registry.Session
-	CPUPct   float64
-	RSSBytes uint64
-	PIDs     []int32
+	Session     registry.Session
+	CPUPct      float64
+	RSSBytes    uint64
+	PIDs        []int32
+	WindowIndex int
 }
 
 func (s *Service) List(all bool) ([]SessionView, error) {
@@ -243,18 +244,33 @@ func (s *Service) List(all bool) ([]SessionView, error) {
 	if err != nil {
 		return nil, err
 	}
+	panes, _ := s.Tmux.ListPanes()
 	out := make([]SessionView, 0, len(rows))
 	for _, r := range rows {
-		v := SessionView{Session: r}
+		v := SessionView{Session: r, WindowIndex: -1}
 		if r.Status == registry.StatusRunning && r.PanePID > 0 {
 			sample := s.Sampler.Sample(int32(r.PanePID))
 			v.CPUPct = sample.CPUPct
 			v.RSSBytes = sample.RSSBytes
 			v.PIDs = sample.PIDs
 		}
+		for _, p := range panes {
+			if paneMatchesSession(p, r) {
+				v.WindowIndex = p.WindowIndex
+				break
+			}
+		}
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+func paneMatchesSession(p tmux.Pane, s registry.Session) bool {
+	if p.Target == s.TmuxTarget {
+		return true
+	}
+	wantSess := sessionNameFor(s)
+	return p.Session == wantSess && p.Window == s.Name
 }
 
 func (s *Service) Lookup(ref string) (registry.Session, error) {

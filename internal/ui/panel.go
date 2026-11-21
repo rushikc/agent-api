@@ -70,9 +70,26 @@ func (m *panelModel) reloadSessions() error {
 	if err != nil {
 		return err
 	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i].Session, items[j].Session
+		if a.Project != b.Project {
+			return a.Project < b.Project
+		}
+		return a.Name < b.Name
+	})
 	m.sessions = items
 	m.applyFilter()
 	return nil
+}
+
+func (m panelModel) runningCount(project string) int {
+	n := 0
+	for _, it := range m.sessions {
+		if it.Session.Project == project && it.Session.Status == registry.StatusRunning {
+			n++
+		}
+	}
+	return n
 }
 
 func (m *panelModel) reloadProjects() {
@@ -166,19 +183,52 @@ func (m panelModel) updateChild(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, fwd
 }
 
+func (m *panelModel) switchTab(delta int) {
+	n := len(panelTabNames)
+	m.tab = (m.tab + delta%n + n) % n
+	m.cursor = 0
+	m.filter = ""
+	m.applyFilter()
+}
+
+func (m panelModel) scanStealsArrows() bool {
+	switch m.scan.mode {
+	case scanEdit, scanConfirm, scanKill, scanBusy, scanToast:
+		return true
+	default:
+		return false
+	}
+}
+
 func (m panelModel) updateScan(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if k, ok := msg.(tea.KeyMsg); ok {
 		switch k.String() {
 		case "tab":
-			m.tab = (m.tab + 1) % len(panelTabNames)
-			m.cursor = 0
-			m.filter = ""
+			m.switchTab(1)
 			return m, nil
 		case "shift+tab":
-			m.tab = (m.tab + len(panelTabNames) - 1) % len(panelTabNames)
-			m.cursor = 0
-			m.filter = ""
+			m.switchTab(-1)
 			return m, nil
+		case "right":
+			if !m.scanStealsArrows() {
+				m.switchTab(1)
+				return m, nil
+			}
+		case "left":
+			if !m.scanStealsArrows() {
+				m.switchTab(-1)
+				return m, nil
+			}
+		case "l":
+			if !m.scanStealsArrows() && m.scan.filter == "" {
+				m.switchTab(1)
+				return m, nil
+			}
+		case "h":
+			if !m.scanStealsArrows() && m.scan.filter == "" {
+				m.switchTab(-1)
+				return m, nil
+			}
 		}
 	}
 	next, cmd := m.scan.Update(msg)
@@ -218,17 +268,11 @@ func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.filter == "" {
 			return m, tea.Quit
 		}
-	case "tab":
-		m.tab = (m.tab + 1) % len(panelTabNames)
-		m.cursor = 0
-		m.filter = ""
-		m.applyFilter()
+	case "tab", "right":
+		m.switchTab(1)
 		return m, nil
-	case "shift+tab":
-		m.tab = (m.tab + len(panelTabNames) - 1) % len(panelTabNames)
-		m.cursor = 0
-		m.filter = ""
-		m.applyFilter()
+	case "shift+tab", "left":
+		m.switchTab(-1)
 		return m, nil
 	case "h":
 		if m.filter != "" {
@@ -237,9 +281,7 @@ func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.applyFilter()
 			return m, nil
 		}
-		m.tab = (m.tab + len(panelTabNames) - 1) % len(panelTabNames)
-		m.cursor = 0
-		m.applyFilter()
+		m.switchTab(-1)
 		return m, nil
 	case "l":
 		if m.filter != "" {
@@ -248,9 +290,7 @@ func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.applyFilter()
 			return m, nil
 		}
-		m.tab = (m.tab + 1) % len(panelTabNames)
-		m.cursor = 0
-		m.applyFilter()
+		m.switchTab(1)
 		return m, nil
 	case "up", "k":
 		if m.cursor > 0 {
@@ -354,7 +394,13 @@ func (m panelModel) act() (tea.Model, tea.Cmd) {
 			m.err = "project path missing; press d to remove this project"
 			return m, nil
 		}
-		if err := m.svc.SwitchProject(name); err != nil {
+		sess, err := m.svc.NewActive(name, "")
+		if err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		ref := sess.Project + "/" + sess.Name
+		if err := m.svc.Attach(ref); err != nil {
 			m.err = err.Error()
 			return m, nil
 		}
@@ -407,7 +453,11 @@ func (m panelModel) View() string {
 			if it.Session.Kind == registry.KindShadow {
 				kind = "shadow"
 			}
-			line := fmt.Sprintf("%s/%s  %s  %s", it.Session.Project, it.Session.Name, kind, it.Session.Status)
+			idx := "-"
+			if it.WindowIndex >= 0 {
+				idx = fmt.Sprintf("%d", it.WindowIndex)
+			}
+			line := fmt.Sprintf("%s/%s  w%s  %s  %s", it.Session.Project, it.Session.Name, idx, kind, it.Session.Status)
 			if m.pathMissing(it.Session.Project) {
 				line += "  missing path"
 			}
@@ -432,21 +482,28 @@ func (m panelModel) View() string {
 			if m.svc.Cfg != nil {
 				path = m.svc.Cfg.Projects[n]
 			}
-			line := n + "  " + path
+			count := m.runningCount(n)
+			countTxt := fmt.Sprintf("(%d)", count)
+			prefix := n + " "
+			rest := "  " + path
 			missing := m.pathMissing(n)
 			if missing {
-				line += "  missing path"
+				rest += "  missing path"
 			}
+			cur := "  "
 			if i == m.cursor {
-				if missing {
-					b.WriteString(selStyle.Render("> ") + dimStyle.Render(line) + "\n")
-				} else {
-					b.WriteString(selStyle.Render("> "+line) + "\n")
-				}
-			} else if missing {
-				b.WriteString("  " + dimStyle.Render(line) + "\n")
+				cur = selStyle.Render("> ")
+			}
+			name := n
+			if i == m.cursor && !missing {
+				name = selStyle.Render(n)
+			}
+			if missing {
+				b.WriteString(cur + dimStyle.Render(prefix+countTxt+rest) + "\n")
+			} else if count == 0 {
+				b.WriteString(cur + name + " " + dimStyle.Render(countTxt) + rest + "\n")
 			} else {
-				b.WriteString("  " + line + "\n")
+				b.WriteString(cur + name + " " + countTxt + rest + "\n")
 			}
 		}
 	case panelTabActions:
@@ -464,7 +521,7 @@ func (m panelModel) View() string {
 	if m.err != "" {
 		b.WriteString(renderError(m.err) + "\n")
 	}
-	b.WriteString(renderHelp([]string{"tab", "enter", "d delete", "esc"}, m.width))
+	b.WriteString(renderHelp([]string{"←/→ or tab switch", "↑/↓ move", "enter open/new", "d delete", "esc"}, m.width))
 	return b.String()
 }
 

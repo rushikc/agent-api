@@ -2,9 +2,11 @@ package janitor
 
 import (
 	"testing"
+	"time"
 
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/registry"
+	"github.com/rushikesh/devhub/internal/tmux"
 )
 
 type treeSrc struct {
@@ -115,4 +117,25 @@ func TestMatchSessionWalksTree(t *testing.T) {
 		t.Fatal(owner)
 	}
 	_ = monitor.WalkTree
+}
+
+func TestListIdleActiveNoChildStaleActivity(t *testing.T) {
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	sessions := []registry.Session{
+		{Project: "doc-mate", Name: "v1", Kind: registry.KindActive, Status: registry.StatusRunning, PanePID: 100, TmuxTarget: "dh-doc-mate:@0"},
+		{Project: "doc-mate", Name: "v2", Kind: registry.KindActive, Status: registry.StatusRunning, PanePID: 200, TmuxTarget: "dh-doc-mate:@1"},
+		{Project: "doc-mate", Name: "v3", Kind: registry.KindActive, Status: registry.StatusRunning, PanePID: 300, TmuxTarget: "dh-doc-mate:@2"},
+		{Project: "doc-mate", Name: "web", Kind: registry.KindShadow, Status: registry.StatusRunning, PanePID: 400, TmuxTarget: "dh-shadow-doc-mate:@0"},
+	}
+	panes := []tmux.Pane{
+		{Session: "dh-doc-mate", Window: "v1", Target: "dh-doc-mate:@0", Activity: now.Add(-3 * time.Hour)},
+		{Session: "dh-doc-mate", Window: "v2", Target: "dh-doc-mate:@1", Activity: now.Add(-3 * time.Hour)},
+		{Session: "dh-doc-mate", Window: "v3", Target: "dh-doc-mate:@2", Activity: now.Add(-30 * time.Minute)},
+		{Session: "dh-shadow-doc-mate", Window: "web", Target: "dh-shadow-doc-mate:@0", Activity: now.Add(-5 * time.Hour)},
+	}
+	src := treeSrc{ch: map[int32][]int32{100: nil, 200: {201}, 300: nil, 400: nil}}
+	got := ListIdle(sessions, panes, src, now)
+	if len(got) != 1 || got[0].Ref != "doc-mate/v1" {
+		t.Fatalf("%+v", got)
+	}
 }

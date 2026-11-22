@@ -127,8 +127,8 @@ func (f *Fake) NewSession(opts SessionOpts) error {
 	}
 	f.Sessions[opts.Name] = sess
 	if opts.DestroyUnattached {
-		sess.Options["destroy-unattached"] = "on"
-		f.record(Call{Op: "set-option", Target: opts.Name, Env: map[string]string{"destroy-unattached": "on"}})
+		sess.Options[EphemeralFlag] = "1"
+		f.record(Call{Op: "set-option", Target: opts.Name, Env: map[string]string{EphemeralFlag: "1"}})
 	}
 	return nil
 }
@@ -258,7 +258,21 @@ func (f *Fake) SwitchClient(target, client string) error {
 	} else {
 		f.Current = target
 	}
+	if s.Options != nil && s.Options[EphemeralFlag] == "1" {
+		f.applyDestroyUnattachedLocked(s)
+	}
 	return nil
+}
+
+func (f *Fake) applyDestroyUnattachedLocked(s *fakeSession) {
+	if s.Options == nil {
+		s.Options = map[string]string{}
+	}
+	s.Options["destroy-unattached"] = "on"
+	f.record(Call{Op: "set-option", Target: s.Name, Env: map[string]string{"destroy-unattached": "on"}})
+	if !s.Attached {
+		delete(f.Sessions, s.Name)
+	}
 }
 
 func (f *Fake) SelectWindow(target string) error {
@@ -516,11 +530,16 @@ func (f *Fake) SetOption(target, key, value string) error {
 		return f.Fail
 	}
 	f.record(Call{Op: "set-option", Target: target, Env: map[string]string{key: value}})
-	if s, ok := f.Sessions[target]; ok {
-		if s.Options == nil {
-			s.Options = map[string]string{}
-		}
-		s.Options[key] = value
+	s, ok := f.Sessions[target]
+	if !ok {
+		return nil
+	}
+	if s.Options == nil {
+		s.Options = map[string]string{}
+	}
+	s.Options[key] = value
+	if key == "destroy-unattached" && value == "on" && !s.Attached {
+		delete(f.Sessions, target)
 	}
 	return nil
 }

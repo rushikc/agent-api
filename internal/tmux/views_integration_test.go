@@ -84,3 +84,99 @@ func TestGroupedViewsIndependentWindows(t *testing.T) {
 		t.Fatalf("shared list %q", listA)
 	}
 }
+
+func TestEphemeralSessionArmedAfterAttach(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	sock := fmt.Sprintf("devhub-eph-%d", os.Getpid())
+	t.Setenv("DEVHUB_TMUX_SOCKET", sock)
+	cli := New()
+	t.Cleanup(func() {
+		_ = exec.Command("tmux", "-L", sock, "kill-server").Run()
+	})
+	dir := t.TempDir()
+	name := "dh-main~eph"
+	if err := cli.NewSession(SessionOpts{
+		Name:              name,
+		Window:            MainWindow,
+		Cwd:               dir,
+		DestroyUnattached: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	has, err := cli.HasSession(name)
+	if err != nil || !has {
+		t.Fatalf("session should exist before attach: has=%v err=%v", has, err)
+	}
+	flag, err := cli.ShowUserOption(name, EphemeralFlag)
+	if err != nil || flag != "1" {
+		t.Fatalf("@dh_ephemeral=%q err=%v", flag, err)
+	}
+	du := showSessionOption(t, sock, name, "destroy-unattached")
+	if du == "on" {
+		t.Fatal("destroy-unattached must not be set before attach")
+	}
+
+	cmd := exec.Command("tmux", "-L", sock, "-f", "/dev/null", "-C", "attach-session", "-t", name)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = stdin.Write([]byte("detach-client\n"))
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	var clients []string
+	for i := 0; i < 50; i++ {
+		clients, err = cli.ListClients()
+		if err == nil && len(clients) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(clients) == 0 {
+		t.Fatalf("control client never attached: %v", err)
+	}
+
+	t.Setenv("TMUX", "1")
+	if err := cli.SwitchClient(name, clients[0]); err != nil {
+		t.Fatalf("SwitchClient: %v", err)
+	}
+	du = showSessionOption(t, sock, name, "destroy-unattached")
+	if du != "on" {
+		t.Fatalf("destroy-unattached after attach: %q", du)
+	}
+
+	if _, err := stdin.Write([]byte("detach-client\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = stdin.Close()
+
+	gone := false
+	for i := 0; i < 50; i++ {
+		has, err = cli.HasSession(name)
+		if err == nil && !has {
+			gone = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !gone {
+		t.Fatal("ephemeral session should be destroyed after last client detaches")
+	}
+}
+
+func showSessionOption(t *testing.T, sock, target, key string) string {
+	t.Helper()
+	out, err := exec.Command("tmux", "-L", sock, "show-options", "-t", target, "-qv", key).CombinedOutput()
+	if err != nil {
+		return strings.TrimSpace(string(out))
+	}
+	return strings.TrimSpace(string(out))
+}

@@ -19,6 +19,7 @@ const (
 	ShadowPrefix  = "dh-shadow-"
 	MainWindow    = "main"
 	ViewSep       = "~"
+	EphemeralFlag = "@dh_ephemeral"
 )
 
 type SessionOpts struct {

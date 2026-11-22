@@ -156,7 +156,7 @@ func (c *CLI) NewSession(opts SessionOpts) error {
 		return err
 	}
 	if opts.DestroyUnattached {
-		if err := c.SetOption(opts.Name, "destroy-unattached", "on"); err != nil {
+		if err := c.SetUserOption(opts.Name, EphemeralFlag, "1"); err != nil {
 			return err
 		}
 	}
@@ -355,14 +355,39 @@ func (c *CLI) CapturePane(target string, start int) (string, error) {
 	return out, nil
 }
 
+func sessionName(target string) string {
+	sess, _, _ := strings.Cut(target, ":")
+	return sess
+}
+
+func (c *CLI) isEphemeral(target string) bool {
+	val, err := c.ShowUserOption(sessionName(target), EphemeralFlag)
+	return err == nil && val == "1"
+}
+
 func (c *CLI) SwitchClient(target, client string) error {
+	sess := sessionName(target)
+	ephemeral := c.isEphemeral(target)
 	if os.Getenv("TMUX") != "" {
+		var err error
 		if client != "" {
-			return c.run("switch-client", "-c", client, "-t", target)
+			err = c.run("switch-client", "-c", client, "-t", target)
+		} else {
+			err = c.run("switch-client", "-t", target)
 		}
-		return c.run("switch-client", "-t", target)
+		if err != nil {
+			return err
+		}
+		if ephemeral {
+			return c.SetOption(sess, "destroy-unattached", "on")
+		}
+		return nil
 	}
-	cmd := c.cmd("attach-session", "-t", target)
+	args := []string{"attach-session", "-t", target}
+	if ephemeral {
+		args = append(args, ";", "set-option", "-t", sess, "destroy-unattached", "on")
+	}
+	cmd := c.cmd(args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

@@ -539,7 +539,7 @@ func TestResolvePanelContext(t *testing.T) {
 	if from != "" {
 		t.Fatalf("outside tmux from=%q", from)
 	}
-	if client == "" {
-		t.Fatal("expected tty fallback")
+	if client != tmux.TTYName() {
+		t.Fatalf("expected tty fallback %q got %q", tmux.TTYName(), client)
 	}
 }

@@ -2,17 +2,20 @@ package tmux
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/rushikesh/devhub/internal/config"
+	"golang.org/x/sys/unix"
 )
 
 func ClientKey(client string) string {
 	client = strings.TrimSpace(client)
 	if client == "" {
-		return "local"
+		return "local-" + strconv.Itoa(os.Getpid())
 	}
 	return config.SanitizeClientName(filepath.Base(client))
 }
@@ -85,13 +88,37 @@ func NormalizeTarget(target string) string {
 }
 
 func TTYName() string {
-	link, err := os.Readlink("/dev/fd/0")
-	if err != nil {
-		return "/dev/tty"
+	var st unix.Stat_t
+	if err := unix.Fstat(int(os.Stdin.Fd()), &st); err == nil && st.Mode&unix.S_IFMT == unix.S_IFCHR {
+		if p := ttyByRdev(uint64(st.Rdev)); p != "" {
+			return p
+		}
 	}
-	link = strings.TrimSpace(link)
-	if strings.HasPrefix(link, "/dev/tty") || strings.HasPrefix(link, "/dev/pts/") {
-		return link
+	cmd := exec.Command("/usr/bin/tty")
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	path := strings.TrimSpace(string(out))
+	if err == nil && strings.HasPrefix(path, "/dev/") {
+		return path
 	}
-	return "/dev/tty"
+	return ""
+}
+
+func ttyByRdev(rdev uint64) string {
+	for _, g := range []string{"/dev/ttys*", "/dev/pts/*"} {
+		matches, _ := filepath.Glob(g)
+		for _, p := range matches {
+			var st unix.Stat_t
+			if unix.Stat(p, &st) != nil {
+				continue
+			}
+			if st.Mode&unix.S_IFMT != unix.S_IFCHR {
+				continue
+			}
+			if uint64(st.Rdev) == rdev {
+				return p
+			}
+		}
+	}
+	return ""
 }

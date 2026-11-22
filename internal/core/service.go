@@ -245,13 +245,21 @@ func (s *Service) cleanupTmux() {
 	}
 	cutoff := time.Now().Add(-strayViewAge)
 	for _, sess := range ss {
-		if tmux.IsNumericName(sess.Name) && !sess.Attached {
+		if tmux.IsNumericName(sess.Name) {
 			log.Printf("devhub: removing stray session %q", sess.Name)
 			_ = s.Tmux.KillSession(sess.Name)
 			continue
 		}
-		if tmux.IsView(sess.Name) && !sess.Attached && (sess.Activity.IsZero() || sess.Activity.Before(cutoff)) {
-			_ = s.Tmux.KillSession(sess.Name)
+		stale := sess.Activity.IsZero() || sess.Activity.Before(cutoff)
+		if !sess.Attached && stale {
+			if tmux.IsView(sess.Name) {
+				_ = s.Tmux.KillSession(sess.Name)
+				continue
+			}
+			flag, err := s.Tmux.ShowUserOption(sess.Name, tmux.EphemeralFlag)
+			if err == nil && flag == "1" {
+				_ = s.Tmux.KillSession(sess.Name)
+			}
 		}
 	}
 }

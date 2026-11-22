@@ -133,8 +133,8 @@ func TestReconcileCleansNumericStraysAndOldViews(t *testing.T) {
 	if _, ok := fake.Sessions["6"]; ok {
 		t.Fatal("unattached numeric stray should be removed")
 	}
-	if _, ok := fake.Sessions["7"]; !ok {
-		t.Fatal("attached numeric session should stay")
+	if _, ok := fake.Sessions["7"]; ok {
+		t.Fatal("attached numeric session should be removed")
 	}
 	if _, ok := fake.Sessions["notes"]; !ok {
 		t.Fatal("non-numeric stray should stay")

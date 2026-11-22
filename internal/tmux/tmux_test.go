@@ -1,8 +1,11 @@
 package tmux
 
 import (
+	"os"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestFakeNewSessionRequiresDh(t *testing.T) {
@@ -103,7 +106,60 @@ func TestProjectFromSession(t *testing.T) {
 	}
 }
 
+func TestTTYNameEmptyWithoutTTY(t *testing.T) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(os.Stdin.Fd()), &st); err == nil && st.Mode&unix.S_IFMT == unix.S_IFCHR {
+		t.Skip("stdin is a tty")
+	}
+	if got := TTYName(); got != "" {
+		t.Fatalf("TTYName %q want empty", got)
+	}
+}
+
+func TestFakeDestroyUnattachedKillsUnattached(t *testing.T) {
+	f := NewFake()
+	if err := f.NewSession(SessionOpts{Name: "dh-main~tab", Cwd: "/tmp", DestroyUnattached: true}); err != nil {
+		t.Fatal(err)
+	}
+	s := f.Sessions["dh-main~tab"]
+	if s == nil {
+		t.Fatal("ephemeral session should exist before attach")
+	}
+	if s.Options["destroy-unattached"] == "on" {
+		t.Fatal("destroy-unattached must not be set at create")
+	}
+	if s.Options[EphemeralFlag] != "1" {
+		t.Fatalf("want @dh_ephemeral=1 got %q", s.Options[EphemeralFlag])
+	}
+	if err := f.SetOption("dh-main~tab", "destroy-unattached", "on"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.Sessions["dh-main~tab"]; ok {
+		t.Fatal("destroy-unattached on unattached session should delete it")
+	}
+}
+
+func TestFakeSwitchClientArmsDestroyUnattached(t *testing.T) {
+	f := NewFake()
+	if err := f.NewSession(SessionOpts{Name: "dh-main~tab", Cwd: "/tmp", DestroyUnattached: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SwitchClient("dh-main~tab", "/dev/ttys001"); err != nil {
+		t.Fatal(err)
+	}
+	s := f.Sessions["dh-main~tab"]
+	if s == nil {
+		t.Fatal("session should survive attach")
+	}
+	if s.Options["destroy-unattached"] != "on" {
+		t.Fatal("destroy-unattached should be armed after attach")
+	}
+}
+
 func TestViewNaming(t *testing.T) {
+	if ClientKey("/dev/ttys003") != "ttys003" {
+		t.Fatalf("ClientKey %q", ClientKey("/dev/ttys003"))
+	}
 	if ClientKey("/dev/ttys008") != "ttys008" {
 		t.Fatalf("ClientKey %q", ClientKey("/dev/ttys008"))
 	}

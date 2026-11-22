@@ -50,6 +50,8 @@ func TestRenderTmuxConf(t *testing.T) {
 		"jump 1",
 		"status-left",
 		"#{@project}",
+		"set-clipboard on",
+		"set-option -g mouse on",
 	} {
 		if !contains(s, want) {
 			t.Errorf("missing %q in conf:\n%s", want, s)
@@ -57,6 +59,13 @@ func TestRenderTmuxConf(t *testing.T) {
 	}
 	if contains(s, "bind-key -n M-") {
 		t.Fatal("must not emit Option/Meta root bindings")
+	}
+	pipe := Quote(PbcopyPath())
+	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
+		want := "bind-key -T " + table + " MouseDragEnd1Pane send-keys -X copy-pipe-no-clear " + pipe
+		if !contains(s, want) {
+			t.Errorf("missing %q in conf:\n%s", want, s)
+		}
 	}
 	if contains(s, `'dev `) || contains(s, `"dev `) {
 		t.Fatal("tmux.conf must call devhub, not the dev symlink")
@@ -84,6 +93,22 @@ func TestRenderTmuxConf(t *testing.T) {
 		if contains(line, "#{") {
 			t.Fatalf("run-shell/display-popup must not contain #{: %s", line)
 		}
+	}
+	winFmt := ""
+	for _, line := range strings.Split(s, "\n") {
+		if contains(line, "window-status-format ") && !contains(line, "window-status-current-format") {
+			winFmt = line
+			break
+		}
+	}
+	if winFmt == "" {
+		t.Fatal("missing window-status-format")
+	}
+	if !contains(winFmt, "fg=black") {
+		t.Fatalf("inactive window title must be black: %s", winFmt)
+	}
+	if contains(winFmt, "fg=#{@color}") {
+		t.Fatalf("inactive window title must not use project color: %s", winFmt)
 	}
 }
 

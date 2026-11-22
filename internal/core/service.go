@@ -1282,6 +1282,13 @@ func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
+func PbcopyPath() string {
+	if p, err := exec.LookPath("pbcopy"); err == nil {
+		return p
+	}
+	return "/usr/bin/pbcopy"
+}
+
 func RenderTmuxConf(cfg *config.Config, exe string) string {
 	prefix := config.DefaultPrefix
 	if cfg != nil && cfg.Prefix != "" {
@@ -1301,7 +1308,12 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	b.WriteString("set-option -g status-left '#[bold,fg=black,bg=#{@color}] #{@project} #[default] '\n")
 	fmt.Fprintf(&b, "set-option -g status-right %s\n", Quote("#("+exeQ+" status --short)"))
 	b.WriteString("set-option -g window-status-format '#[fg=black]#{@project}:#W#[default]'\n")
-	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n\n")
+	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n")
+	b.WriteString("set-option -g mouse on\n")
+	b.WriteString("set-option -g set-clipboard on\n")
+	b.WriteString("if-shell -F '#{!=:#{mode-keys},vi}' 'set-option -gw mode-keys vi'\n")
+	writeClipboardBinds(&b)
+	b.WriteString("\n")
 
 	b.WriteString("# Prefix bindings (Ctrl-Space fallback). Main entry is double-tap Right Command.\n")
 	fmt.Fprintf(&b, "bind-key Space display-popup -E -w 90%% -h 80%% %s\n", Quote(exe+" panel"))
@@ -1320,6 +1332,22 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 		fmt.Fprintf(&b, "bind-key %d run-shell %s\n", i, cmd)
 	}
 	return b.String()
+}
+
+func writeClipboardBinds(b *strings.Builder) {
+	pipe := Quote(PbcopyPath())
+	copyPipe := "send-keys -X copy-pipe-no-clear " + pipe
+	copyCancel := "send-keys -X copy-pipe-and-cancel " + pipe
+	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
+		fmt.Fprintf(b, "bind-key -T %s MouseDragEnd1Pane %s\n", table, copyPipe)
+		fmt.Fprintf(b, "bind-key -T %s Enter %s\n", table, copyCancel)
+		fmt.Fprintf(b, "bind-key -T %s DoubleClick1Pane select-pane \\; send-keys -X select-word \\; %s\n", table, copyPipe)
+		fmt.Fprintf(b, "bind-key -T %s TripleClick1Pane select-pane \\; send-keys -X select-line \\; %s\n", table, copyPipe)
+		fmt.Fprintf(b, "bind-key -T %s MouseDown1Pane select-pane \\; send-keys -X clear-selection\n", table)
+	}
+	fmt.Fprintf(b, "bind-key -T copy-mode-vi y %s\n", copyCancel)
+	fmt.Fprintf(b, "bind-key -n DoubleClick1Pane select-pane \\; copy-mode -M \\; send-keys -X select-word \\; %s\n", copyPipe)
+	fmt.Fprintf(b, "bind-key -n TripleClick1Pane select-pane \\; copy-mode -M \\; send-keys -X select-line \\; %s\n", copyPipe)
 }
 
 // PopupBinding is the TUI popup extension point (v4 palette can enumerate this list).

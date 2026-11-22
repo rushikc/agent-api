@@ -162,8 +162,40 @@ func printDoctorChecks(cfg *config.Config) {
 		fmt.Println("ps stderr:", stderr)
 	}
 	printTmuxBindingCheck(cfg)
+	printClipboardDoctor()
 	printRecencyHooks()
 	printHotkeyDoctor(cfg)
+}
+
+func printClipboardDoctor() {
+	path := core.PbcopyPath()
+	if _, err := os.Stat(path); err != nil {
+		fmt.Println("clipboard: pbcopy not found")
+		return
+	}
+	cli := tmuxCLI()
+	keys, err := cli.ListKeys("copy-mode-vi")
+	if err != nil {
+		fmt.Println("clipboard: MouseDragEnd1Pane is not copy-pipe")
+		fmt.Println("  hint: run 'dev reload'")
+		return
+	}
+	dragOK := false
+	for _, line := range strings.Split(keys, "\n") {
+		if !strings.Contains(line, "MouseDragEnd1Pane") {
+			continue
+		}
+		if strings.Contains(line, "copy-pipe") {
+			dragOK = true
+			break
+		}
+	}
+	if !dragOK {
+		fmt.Println("clipboard: MouseDragEnd1Pane is not copy-pipe")
+		fmt.Println("  hint: run 'dev reload'")
+		return
+	}
+	fmt.Printf("clipboard: ok (pbcopy %s)\n", path)
 }
 
 func printRecencyHooks() {

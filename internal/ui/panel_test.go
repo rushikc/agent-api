@@ -81,6 +81,9 @@ func TestPanelEnterProjectCreatesNewSession(t *testing.T) {
 	}
 	var createdV2, switched bool
 	for _, c := range fake.Calls[before:] {
+		if c.Op == "new-session" && c.Target != "" {
+			continue
+		}
 		if (c.Op == "new-session" || c.Op == "new-window") && c.Window == "v2" {
 			createdV2 = true
 		}
@@ -131,6 +134,9 @@ func TestPanelEnterSessionAttaches(t *testing.T) {
 	afterNew := 0
 	switched := false
 	for _, c := range fake.Calls {
+		if c.Op == "new-session" && c.Target != "" {
+			continue
+		}
 		if c.Op == "new-session" || c.Op == "new-window" {
 			afterNew++
 		}
@@ -488,6 +494,21 @@ func TestPanelFromSelectsRow(t *testing.T) {
 	if unknown.sFiltered[0].Session.Name != s2.Name {
 		t.Fatalf("unknown from should be most recent %s", unknown.sFiltered[0].Session.Name)
 	}
+
+	viewFrom := "dh-doc-mate~A:" + strings.TrimPrefix(s1.TmuxTarget, "dh-doc-mate:")
+	if !strings.Contains(s1.TmuxTarget, ":") {
+		viewFrom = "dh-doc-mate~A:" + s1.Name
+	}
+	marked, err := newPanel(svc, viewFrom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marked.sFiltered[0].Session.Name != s1.Name {
+		t.Fatalf("view from row %s want %s", marked.sFiltered[0].Session.Name, s1.Name)
+	}
+	if !strings.Contains(stripANSI(marked.View()), "●") {
+		t.Fatalf("view origin missing here mark")
+	}
 }
 
 func TestResolvePanelContext(t *testing.T) {
@@ -507,6 +528,10 @@ func TestResolvePanelContext(t *testing.T) {
 	from, client = ResolvePanelContext(fake, "keep:@1", "/dev/keep")
 	if from != "keep:@1" || client != "/dev/keep" {
 		t.Fatalf("both: from=%q client=%q", from, client)
+	}
+	from, client = ResolvePanelContext(fake, "dh-doc-mate~A:@2", "/dev/ttys000")
+	if from != "dh-doc-mate:@2" || client != "/dev/ttys000" {
+		t.Fatalf("normalize view: from=%q client=%q", from, client)
 	}
 
 	t.Setenv("TMUX", "")

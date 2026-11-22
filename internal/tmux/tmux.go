@@ -18,15 +18,18 @@ const (
 	SessionPrefix = "dh-"
 	ShadowPrefix  = "dh-shadow-"
 	MainWindow    = "main"
+	ViewSep       = "~"
 )
 
 type SessionOpts struct {
-	Name         string
-	Window       string
-	Cwd          string
-	Command      []string
-	Env          map[string]string
-	RemainOnExit bool
+	Name              string
+	Window            string
+	Cwd               string
+	Command           []string
+	Env               map[string]string
+	RemainOnExit      bool
+	Group             string
+	DestroyUnattached bool
 }
 
 type WindowOpts struct {
@@ -62,6 +65,7 @@ type Pane struct {
 type Session struct {
 	Name     string
 	Attached bool
+	Activity time.Time
 }
 
 // Client is the tmux CLI surface. Tests should use Fake.
@@ -74,7 +78,8 @@ type Client interface {
 	ListPanes() ([]Pane, error)
 	ListSessions() ([]Session, error)
 	CapturePane(target string, start int) (string, error)
-	SwitchClient(target string) error
+	SwitchClient(target, client string) error
+	SelectWindow(target string) error
 	KillWindow(target string) error
 	RenameWindow(target, name string) error
 	MoveWindow(src, dstSession string) error
@@ -82,13 +87,16 @@ type Client interface {
 	ListKeys(table string) (string, error)
 	ShowHooks(name string) (string, error)
 	ShowOption(name string) (string, error)
+	ShowUserOption(target, key string) (string, error)
 	CurrentSession() (string, error)
 	ClientName() (string, error)
 	ClientContext() (session, windowID, client string, err error)
+	ListClients() ([]string, error)
 	KillSession(name string) error
 	SetRemainOnExit(target string, on bool) error
 	SetEnvironment(target, key, value string) error
 	SetUserOption(target, key, value string) error
+	SetOption(target, key, value string) error
 	RespawnPane(opts RespawnOpts) error
 	HasPane(target string) (bool, error)
 	SendKeys(target, keys string) error
@@ -103,6 +111,7 @@ func ShadowSession(project string) string {
 }
 
 func ProjectFromSession(name string) (string, bool) {
+	name = BaseOf(name)
 	if name == "" || name == MainSession {
 		return "", false
 	}

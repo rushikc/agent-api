@@ -200,6 +200,9 @@ func TestTouchTargetAndMatch(t *testing.T) {
 	if !MatchTmuxTarget(got, "dh-doc-mate:@2") {
 		t.Fatal("exact target")
 	}
+	if !MatchTmuxTarget(got, "dh-doc-mate~A:@2") {
+		t.Fatal("view target should match base")
+	}
 	if err := db.TouchTarget("dh-doc-mate:@2"); err != nil {
 		t.Fatal(err)
 	}

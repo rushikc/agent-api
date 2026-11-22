@@ -667,7 +667,11 @@ func MatchTmuxTarget(s Session, from string) bool {
 	}
 	wantSess := expectedSession(s)
 	sess, rest, ok := strings.Cut(from, ":")
-	if !ok || sess != wantSess {
+	if !ok {
+		return false
+	}
+	sess = tmux.BaseOf(sess)
+	if sess != wantSess {
 		return false
 	}
 	wantID := windowIDFromTarget(s.TmuxTarget)

@@ -78,13 +78,13 @@ func TestSwitchProjectCreatesThenSwitches(t *testing.T) {
 	}
 	var created, switched bool
 	for _, c := range fake.Calls {
-		if c.Op == "new-session" {
+		if c.Op == "new-session" && c.Target == "" {
 			created = true
 			if c.Session != "dh-krayon" || c.Window != "v1" || c.Cwd != path {
 				t.Fatalf("create %+v want cwd %s", c, path)
 			}
 		}
-		if c.Op == "switch-client" && (c.Target == "dh-krayon" || strings.HasPrefix(c.Target, "dh-krayon:")) {
+		if c.Op == "switch-client" && strings.HasPrefix(c.Target, "dh-krayon") {
 			switched = true
 		}
 	}

@@ -94,4 +94,39 @@ func TestProjectFromSession(t *testing.T) {
 	if _, ok := ProjectFromSession("dh-shadow-krayon"); ok {
 		t.Fatal("shadow session should not be a project")
 	}
+	p, ok = ProjectFromSession("dh-doc-mate~ttys008")
+	if !ok || p != "doc-mate" {
+		t.Fatalf("view project got %q %v", p, ok)
+	}
+	if _, ok := ProjectFromSession("dh-main~ttys008"); ok {
+		t.Fatal("dh-main~ should not be a project")
+	}
+}
+
+func TestViewNaming(t *testing.T) {
+	if ClientKey("/dev/ttys008") != "ttys008" {
+		t.Fatalf("ClientKey %q", ClientKey("/dev/ttys008"))
+	}
+	if got := ViewSession("dh-doc-mate", "/dev/ttys008"); got != "dh-doc-mate~ttys008" {
+		t.Fatalf("ViewSession %q", got)
+	}
+	if !IsView("dh-doc-mate~ttys008") || IsView("dh-doc-mate") {
+		t.Fatal("IsView")
+	}
+	if BaseOf("dh-doc-mate~ttys008") != "dh-doc-mate" || BaseOf("dh-doc-mate") != "dh-doc-mate" {
+		t.Fatal("BaseOf")
+	}
+	if !IsMainTab("dh-main~ttys008") || !IsMainTab("dh-main") || IsMainTab("dh-doc-mate~A") {
+		t.Fatal("IsMainTab")
+	}
+	got, ok := CanonicalTarget("dh-doc-mate~A:@2")
+	if !ok || got != "dh-doc-mate:@2" {
+		t.Fatalf("CanonicalTarget %q %v", got, ok)
+	}
+	if _, ok := CanonicalTarget("dh-main~A:@1"); ok {
+		t.Fatal("main tab should be ignored")
+	}
+	if !IsNumericName("6") || IsNumericName("dh-6") || IsNumericName("notes") {
+		t.Fatal("IsNumericName")
+	}
 }

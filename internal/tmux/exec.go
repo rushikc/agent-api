@@ -135,20 +135,30 @@ func envArgs(env map[string]string) []string {
 }
 
 func (c *CLI) NewSession(opts SessionOpts) error {
-	if err := requireCwd(opts.Cwd); err != nil {
-		return err
-	}
 	if err := RequireDevhubSessionName(opts.Name); err != nil {
 		return err
 	}
-	args := []string{"new-session", "-d", "-s", opts.Name, "-c", opts.Cwd}
-	if opts.Window != "" {
-		args = append(args, "-n", opts.Window)
+	args := []string{"new-session", "-d", "-s", opts.Name}
+	if opts.Group != "" {
+		args = append(args, "-t", opts.Group)
+	} else {
+		if err := requireCwd(opts.Cwd); err != nil {
+			return err
+		}
+		args = append(args, "-c", opts.Cwd)
+		if opts.Window != "" {
+			args = append(args, "-n", opts.Window)
+		}
+		args = append(args, envArgs(opts.Env)...)
+		args = append(args, opts.Command...)
 	}
-	args = append(args, envArgs(opts.Env)...)
-	args = append(args, opts.Command...)
 	if err := c.run(args...); err != nil {
 		return err
+	}
+	if opts.DestroyUnattached {
+		if err := c.SetOption(opts.Name, "destroy-unattached", "on"); err != nil {
+			return err
+		}
 	}
 	if opts.RemainOnExit {
 		target := opts.Name
@@ -259,7 +269,7 @@ func (c *CLI) ListPanes() ([]Pane, error) {
 		if err != nil {
 			continue
 		}
-		if !IsDevhubSession(p.Session) {
+		if !IsDevhubSession(p.Session) || IsView(p.Session) {
 			continue
 		}
 		panes = append(panes, p)
@@ -303,7 +313,7 @@ func parsePane(line string) (Pane, error) {
 }
 
 func (c *CLI) ListSessions() ([]Session, error) {
-	out, err := c.output("list-sessions", "-F", "#{session_name}\t#{session_attached}")
+	out, err := c.output("list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{session_activity}")
 	if err != nil {
 		if strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "no sessions") {
 			return nil, nil
@@ -324,6 +334,11 @@ func (c *CLI) ListSessions() ([]Session, error) {
 		if len(parts) > 1 && parts[1] != "0" && parts[1] != "" {
 			s.Attached = true
 		}
+		if len(parts) > 2 && parts[2] != "" {
+			if n, err := strconv.ParseInt(parts[2], 10, 64); err == nil && n > 0 {
+				s.Activity = time.Unix(n, 0)
+			}
+		}
 		ss = append(ss, s)
 	}
 	return ss, nil
@@ -340,8 +355,11 @@ func (c *CLI) CapturePane(target string, start int) (string, error) {
 	return out, nil
 }
 
-func (c *CLI) SwitchClient(target string) error {
+func (c *CLI) SwitchClient(target, client string) error {
 	if os.Getenv("TMUX") != "" {
+		if client != "" {
+			return c.run("switch-client", "-c", client, "-t", target)
+		}
 		return c.run("switch-client", "-t", target)
 	}
 	cmd := c.cmd("attach-session", "-t", target)
@@ -349,6 +367,47 @@ func (c *CLI) SwitchClient(target string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+func (c *CLI) SelectWindow(target string) error {
+	return c.run("select-window", "-t", target)
+}
+
+func (c *CLI) SetOption(target, key, value string) error {
+	return c.run("set-option", "-t", target, key, value)
+}
+
+func (c *CLI) ShowUserOption(target, key string) (string, error) {
+	if !strings.HasPrefix(key, "@") {
+		key = "@" + key
+	}
+	out, err := c.output("show-options", "-t", target, "-qv", key)
+	if err != nil && (strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "no sessions")) {
+		return "", ErrNoServer
+	}
+	return strings.TrimSpace(out), err
+}
+
+func (c *CLI) ListClients() ([]string, error) {
+	out, err := c.output("list-clients", "-F", "#{client_name}")
+	if err != nil {
+		if strings.Contains(err.Error(), "no server running") || strings.Contains(err.Error(), "no sessions") || strings.Contains(err.Error(), "no clients") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return nil, nil
+	}
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			names = append(names, line)
+		}
+	}
+	return names, nil
 }
 
 func (c *CLI) KillWindow(target string) error {

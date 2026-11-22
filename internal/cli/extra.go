@@ -133,6 +133,7 @@ func printDoctorChecks(cfg *config.Config) {
 		ok := perr == nil && tmux.VersionOK(maj, min)
 		fmt.Printf("tmux: %s (need >= 3.3) ok=%v\n", v, ok)
 	}
+	printViewsDoctor()
 	path := os.Getenv("PATH")
 	home, _ := os.UserHomeDir()
 	inPath := strings.Contains(path, filepath.Join(home, "bin")) || strings.Contains(path, filepath.Join(home, ".local", "bin"))
@@ -226,6 +227,31 @@ func printHotkeyDoctor(cfg *config.Config) {
 	}
 	fmt.Println("  System Settings → Privacy & Security → Accessibility")
 	fmt.Println("  (event tap may also need Privacy & Security → Input Monitoring)")
+}
+
+func printViewsDoctor() {
+	cli := tmuxCLI()
+	ss, err := cli.ListSessions()
+	if err != nil {
+		fmt.Println("views: (tmux list-sessions failed:", err.Error()+")")
+		return
+	}
+	clients, _ := cli.ListClients()
+	n := 0
+	var detached []string
+	for _, s := range ss {
+		if !tmux.IsView(s.Name) {
+			continue
+		}
+		n++
+		if !s.Attached {
+			detached = append(detached, s.Name)
+		}
+	}
+	fmt.Printf("views: %d (clients: %d)\n", n, len(clients))
+	for _, name := range detached {
+		fmt.Println("  -", name, "has no attached client")
+	}
 }
 
 func printTmuxBindingCheck(cfg *config.Config) {

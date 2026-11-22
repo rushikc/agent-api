@@ -6,6 +6,7 @@ import (
 
 	"github.com/rushikesh/devhub/internal/client"
 	"github.com/rushikesh/devhub/internal/registry"
+	"github.com/rushikesh/devhub/internal/tmux"
 )
 
 func (s *Service) AddProject(name, path string) error {
@@ -97,6 +98,26 @@ func (s *Service) stopProjectSessions(name string) {
 			continue
 		}
 		_ = s.Stop(fmt.Sprintf("%s/%s", r.Project, r.Name))
+	}
+	s.killProjectTmux(name)
+}
+
+func (s *Service) killProjectTmux(name string) {
+	if s == nil || s.Tmux == nil {
+		return
+	}
+	bases := map[string]bool{
+		tmux.ProjectSession(name): true,
+		tmux.ShadowSession(name):  true,
+	}
+	ss, err := s.Tmux.ListSessions()
+	if err != nil {
+		return
+	}
+	for _, sess := range ss {
+		if bases[sess.Name] || bases[tmux.BaseOf(sess.Name)] {
+			_ = s.Tmux.KillSession(sess.Name)
+		}
 	}
 }
 

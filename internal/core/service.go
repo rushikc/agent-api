@@ -32,6 +32,7 @@ type Service struct {
 	ProfileEnv func(project string) map[string]string
 	Publish    func(kind, target, project string, payload map[string]any)
 	Remote     *client.Client
+	Client     string
 	exe        string
 }
 
@@ -225,7 +226,34 @@ func (s *Service) Reconcile() error {
 	if err != nil {
 		return err
 	}
-	return s.DB.Reconcile(panes)
+	if err := s.DB.Reconcile(panes); err != nil {
+		return err
+	}
+	s.cleanupTmux()
+	return nil
+}
+
+const strayViewAge = time.Minute
+
+func (s *Service) cleanupTmux() {
+	if s == nil || s.Tmux == nil {
+		return
+	}
+	ss, err := s.Tmux.ListSessions()
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-strayViewAge)
+	for _, sess := range ss {
+		if tmux.IsNumericName(sess.Name) && !sess.Attached {
+			log.Printf("devhub: removing stray session %q", sess.Name)
+			_ = s.Tmux.KillSession(sess.Name)
+			continue
+		}
+		if tmux.IsView(sess.Name) && !sess.Attached && (sess.Activity.IsZero() || sess.Activity.Before(cutoff)) {
+			_ = s.Tmux.KillSession(sess.Name)
+		}
+	}
 }
 
 type SessionView struct {
@@ -619,17 +647,127 @@ func (s *Service) Attach(ref string) error {
 	if target == "" {
 		target = sessionNameFor(sess) + ":" + sess.Name
 	}
-	if err := s.Tmux.SwitchClient(target); err != nil {
+	base, window := splitTmuxTarget(target, sessionNameFor(sess), sess.Name)
+	if err := s.SwitchTo(base, window, ""); err != nil {
 		return err
 	}
 	if s.DB != nil {
 		touch := sess.TmuxTarget
 		if touch == "" {
-			touch = target
+			touch = base + ":" + window
+		}
+		if canon, ok := tmux.CanonicalTarget(touch); ok {
+			touch = canon
 		}
 		_ = s.DB.TouchTarget(touch)
 	}
 	return nil
+}
+
+func splitTmuxTarget(target, fallbackSess, fallbackWin string) (base, window string) {
+	base = tmux.BaseOf(fallbackSess)
+	window = fallbackWin
+	if target == "" {
+		return base, window
+	}
+	sess, rest, ok := strings.Cut(target, ":")
+	if !ok {
+		return tmux.BaseOf(target), window
+	}
+	return tmux.BaseOf(sess), rest
+}
+
+func (s *Service) resolveClient(explicit string) string {
+	if strings.TrimSpace(explicit) != "" {
+		return explicit
+	}
+	if s != nil && strings.TrimSpace(s.Client) != "" {
+		return s.Client
+	}
+	if s != nil && s.Tmux != nil && os.Getenv("TMUX") != "" {
+		if name, err := s.Tmux.ClientName(); err == nil && strings.TrimSpace(name) != "" {
+			return name
+		}
+	}
+	return tmux.TTYName()
+}
+
+func (s *Service) SwitchTo(base, windowID, client string) error {
+	if s == nil || s.Tmux == nil {
+		return fmt.Errorf("tmux is not configured")
+	}
+	client = s.resolveClient(client)
+	base = tmux.BaseOf(base)
+	if base == "" {
+		return fmt.Errorf("session is required")
+	}
+	view := tmux.ViewSession(base, client)
+	if err := s.ensureView(base, view); err != nil {
+		return err
+	}
+	if windowID != "" {
+		if err := s.Tmux.SelectWindow(view + ":" + windowID); err != nil {
+			return err
+		}
+	}
+	return s.Tmux.SwitchClient(view, client)
+}
+
+func (s *Service) ensureView(base, view string) error {
+	has, err := s.Tmux.HasSession(view)
+	if err != nil {
+		return err
+	}
+	if has {
+		return nil
+	}
+	hasBase, err := s.Tmux.HasSession(base)
+	if err != nil {
+		return err
+	}
+	if !hasBase {
+		return fmt.Errorf("no session %s", base)
+	}
+	if err := s.Tmux.NewSession(tmux.SessionOpts{Name: view, Group: base, DestroyUnattached: true}); err != nil {
+		return err
+	}
+	s.copySessionOptions(base, view)
+	return nil
+}
+
+func (s *Service) copySessionOptions(from, to string) {
+	for _, key := range []string{"@project", "@color"} {
+		val, err := s.Tmux.ShowUserOption(from, key)
+		if err != nil {
+			continue
+		}
+		_ = s.Tmux.SetUserOption(to, key, val)
+	}
+}
+
+func (s *Service) EnsureMainTab(client string) error {
+	client = s.resolveClient(client)
+	name := tmux.ViewSession(tmux.MainSession, client)
+	has, err := s.Tmux.HasSession(name)
+	if err != nil {
+		return err
+	}
+	if !has {
+		home, _ := os.UserHomeDir()
+		if home == "" {
+			home = "."
+		}
+		if err := s.Tmux.NewSession(tmux.SessionOpts{
+			Name:              name,
+			Window:            tmux.MainWindow,
+			Cwd:               home,
+			DestroyUnattached: true,
+		}); err != nil {
+			return err
+		}
+		_ = s.Tmux.SetUserOption(name, "@project", "")
+	}
+	return s.Tmux.SwitchClient(name, client)
 }
 
 func (s *Service) recreateSession(sess registry.Session) error {
@@ -914,7 +1052,8 @@ func (s *Service) SwitchProject(name string) error {
 	if target == "" {
 		target = tmux.ProjectSession(name)
 	}
-	return s.Tmux.SwitchClient(target)
+	base, window := splitTmuxTarget(target, tmux.ProjectSession(name), "")
+	return s.SwitchTo(base, window, "")
 }
 
 func (s *Service) EnsureMain() error {
@@ -943,7 +1082,7 @@ func (s *Service) EnsureMain() error {
 	if os.Getenv("DEVHUB_DETACH") == "1" {
 		return nil
 	}
-	return s.Tmux.SwitchClient(tmux.MainSession)
+	return s.EnsureMainTab("")
 }
 
 func (s *Service) ApplyKeybindings() error {
@@ -1161,7 +1300,7 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	b.WriteString("set-option -g status-right-length 80\n")
 	b.WriteString("set-option -g status-left '#[bold,fg=black,bg=#{@color}] #{@project} #[default] '\n")
 	fmt.Fprintf(&b, "set-option -g status-right %s\n", Quote("#("+exeQ+" status --short)"))
-	b.WriteString("set-option -g window-status-format '#[fg=#{@color}]#{@project}:#W#[default]'\n")
+	b.WriteString("set-option -g window-status-format '#[fg=black]#{@project}:#W#[default]'\n")
 	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n\n")
 
 	b.WriteString("# Prefix bindings (Ctrl-Space fallback). Main entry is double-tap Right Command.\n")

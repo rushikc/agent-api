@@ -411,6 +411,11 @@ func runTouch(args []string) {
 		appendPanelLog(cfg.TouchLogPath(), "no target and not in tmux")
 		return
 	}
+	canon, ok := tmux.CanonicalTarget(target)
+	if !ok {
+		return
+	}
+	target = canon
 	db, err := registry.Open(cfg.DBPath())
 	if err != nil {
 		appendPanelLog(cfg.TouchLogPath(), err.Error())

@@ -57,21 +57,12 @@ func ResolvePanelContext(tm tmux.Client, from, client string) (string, string) {
 		}
 	}
 	if client == "" {
-		client = processTTY()
+		client = tmux.TTYName()
+	}
+	if from != "" {
+		from = tmux.NormalizeTarget(from)
 	}
 	return from, client
-}
-
-func processTTY() string {
-	link, err := os.Readlink("/dev/fd/0")
-	if err != nil {
-		return "/dev/tty"
-	}
-	link = strings.TrimSpace(link)
-	if strings.HasPrefix(link, "/dev/tty") || strings.HasPrefix(link, "/dev/pts/") {
-		return link
-	}
-	return "/dev/tty"
 }
 
 func RunPanel(svc *core.Service, from, client string) error {
@@ -80,6 +71,9 @@ func RunPanel(svc *core.Service, from, client string) error {
 		tm = svc.Tmux
 	}
 	from, client = ResolvePanelContext(tm, from, client)
+	if svc != nil {
+		svc.Client = client
+	}
 	m, err := newPanel(svc, from)
 	if err != nil {
 		return err

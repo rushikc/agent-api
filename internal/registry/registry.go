@@ -45,6 +45,22 @@ type Session struct {
 	ArgvJSON     string
 	Restart      string
 	LastUsedAt   int64
+	StoppedAt    *int64
+}
+
+// ApplyStatus sets Status and maintains stopped_at: stamped once on stop/exit, cleared on running.
+func ApplyStatus(s *Session, st Status, now time.Time) {
+	s.Status = st
+	if st == StatusRunning {
+		s.StoppedAt = nil
+		return
+	}
+	if st == StatusStopped || st == StatusExited {
+		if s.StoppedAt == nil {
+			sec := now.Unix()
+			s.StoppedAt = &sec
+		}
+	}
 }
 
 type AuditEntry struct {
@@ -271,6 +287,19 @@ SELECT id, project, name, kind, command, cwd, tmux_target, pane_pid, created_at,
 			return err
 		}
 	}
+	_ = db.sql.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
+	if v < 8 {
+		if _, err := db.sql.Exec(`ALTER TABLE sessions ADD COLUMN stopped_at INTEGER`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+		now := time.Now().Unix()
+		if _, err := db.sql.Exec(`UPDATE sessions SET stopped_at=? WHERE status IN ('stopped','exited') AND stopped_at IS NULL`, now); err != nil {
+			return err
+		}
+		if _, err := db.sql.Exec(`INSERT OR IGNORE INTO schema_migrations(version) VALUES (8)`); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -354,11 +383,18 @@ func (db *DB) Insert(s Session) (int64, error) {
 	if s.LastUsedAt == 0 {
 		s.LastUsedAt = s.CreatedAt.UnixMilli()
 	}
+	if (s.Status == StatusStopped || s.Status == StatusExited) && s.StoppedAt == nil {
+		sec := s.CreatedAt.Unix()
+		if sec == 0 {
+			sec = time.Now().Unix()
+		}
+		s.StoppedAt = &sec
+	}
 	res, err := db.sql.Exec(`
-INSERT INTO sessions (project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, restart_count, port, argv, restart, last_used_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO sessions (project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, restart_count, port, argv, restart, last_used_at, stopped_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.Project, s.Name, string(s.Kind), s.Command, s.Cwd, s.TmuxTarget, s.PanePID,
-		s.CreatedAt.UTC().Format(time.RFC3339), string(s.Status), s.ExitCode, s.RestartCount, nullPort(s.Port), s.ArgvJSON, s.Restart, s.LastUsedAt,
+		s.CreatedAt.UTC().Format(time.RFC3339), string(s.Status), s.ExitCode, s.RestartCount, nullPort(s.Port), s.ArgvJSON, s.Restart, s.LastUsedAt, nullStoppedAt(s.StoppedAt),
 	)
 	if err != nil {
 		return 0, err
@@ -368,11 +404,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 
 func (db *DB) Update(s Session) error {
 	_, err := db.sql.Exec(`
-UPDATE sessions SET kind=?, command=?, cwd=?, tmux_target=?, pane_pid=?, status=?, exit_code=?, name=?, project=?, restart_count=?, port=?, argv=?, restart=?
+UPDATE sessions SET kind=?, command=?, cwd=?, tmux_target=?, pane_pid=?, status=?, exit_code=?, name=?, project=?, restart_count=?, port=?, argv=?, restart=?, stopped_at=?
 WHERE id=?`,
-		string(s.Kind), s.Command, s.Cwd, s.TmuxTarget, s.PanePID, string(s.Status), s.ExitCode, s.Name, s.Project, s.RestartCount, nullPort(s.Port), s.ArgvJSON, s.Restart, s.ID,
+		string(s.Kind), s.Command, s.Cwd, s.TmuxTarget, s.PanePID, string(s.Status), s.ExitCode, s.Name, s.Project, s.RestartCount, nullPort(s.Port), s.ArgvJSON, s.Restart, nullStoppedAt(s.StoppedAt), s.ID,
 	)
 	return err
+}
+
+func nullStoppedAt(p *int64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func (db *DB) UpdateProjectCwd(project, cwd string) error {
@@ -541,7 +584,7 @@ func (db *DB) Get(id int64) (Session, error) {
 	return scanSession(db.sql.QueryRow(sessionSelect+` WHERE id=?`, id))
 }
 
-const sessionSelect = `SELECT id, project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, COALESCE(restart_count,0), COALESCE(port,0), COALESCE(argv,''), COALESCE(restart,''), COALESCE(last_used_at,0) FROM sessions`
+const sessionSelect = `SELECT id, project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, exit_code, COALESCE(restart_count,0), COALESCE(port,0), COALESCE(argv,''), COALESCE(restart,''), COALESCE(last_used_at,0), stopped_at FROM sessions`
 
 func (db *DB) List(includeExited bool) ([]Session, error) {
 	q := sessionSelect
@@ -629,7 +672,8 @@ func scanSession(row rowScanner) (Session, error) {
 	var restarts, port sql.NullInt64
 	var argv, restart sql.NullString
 	var lastUsed sql.NullInt64
-	err := row.Scan(&s.ID, &s.Project, &s.Name, &kind, &command, &cwd, &target, &pid, &created, &status, &exit, &restarts, &port, &argv, &restart, &lastUsed)
+	var stoppedAt sql.NullInt64
+	err := row.Scan(&s.ID, &s.Project, &s.Name, &kind, &command, &cwd, &target, &pid, &created, &status, &exit, &restarts, &port, &argv, &restart, &lastUsed, &stoppedAt)
 	if err != nil {
 		return Session{}, err
 	}
@@ -655,6 +699,10 @@ func scanSession(row rowScanner) (Session, error) {
 	s.ArgvJSON = argv.String
 	s.Restart = restart.String
 	s.LastUsedAt = lastUsed.Int64
+	if stoppedAt.Valid {
+		n := stoppedAt.Int64
+		s.StoppedAt = &n
+	}
 	return s, nil
 }
 
@@ -759,7 +807,7 @@ func (db *DB) Reconcile(panes []tmux.Pane) error {
 		}
 		p, ok := matchPane(s, panes)
 		if !ok {
-			s.Status = StatusStopped
+			ApplyStatus(&s, StatusStopped, time.Now())
 			s.PanePID = 0
 			if err := db.Update(s); err != nil {
 				return err
@@ -769,14 +817,14 @@ func (db *DB) Reconcile(panes []tmux.Pane) error {
 		s.TmuxTarget = p.Target
 		s.PanePID = p.PID
 		if p.Dead {
-			s.Status = StatusExited
+			ApplyStatus(&s, StatusExited, time.Now())
 			if p.DeadStatus >= 0 {
 				code := p.DeadStatus
 				s.ExitCode = &code
 			}
 			s.PanePID = p.PID
 		} else {
-			s.Status = StatusRunning
+			ApplyStatus(&s, StatusRunning, time.Now())
 		}
 		if err := db.Update(s); err != nil {
 			return err

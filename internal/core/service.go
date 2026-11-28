@@ -424,6 +424,7 @@ func (s *Service) NewActiveIn(project, name, cwd string, extraEnv map[string]str
 	}
 	if existingErr == nil && existing.ID != 0 {
 		row.ID = existing.ID
+		registry.ApplyStatus(&row, registry.StatusRunning, time.Now())
 		if err := s.DB.Update(row); err != nil {
 			s.rollbackWindow(target)
 			return registry.Session{}, err
@@ -543,6 +544,7 @@ func (s *Service) NewShadowIn(project, name, cwd string, command []string, extra
 	if existing.ID > 0 {
 		row.ID = existing.ID
 		row.RestartCount = existing.RestartCount
+		registry.ApplyStatus(&row, registry.StatusRunning, time.Now())
 		if err := s.DB.Update(row); err != nil {
 			return registry.Session{}, err
 		}
@@ -830,7 +832,7 @@ func (s *Service) recreateIdle(sess registry.Session, cwd string) error {
 	sess.Cwd = cwd
 	sess.TmuxTarget = target
 	sess.PanePID = pid
-	sess.Status = registry.StatusRunning
+	registry.ApplyStatus(&sess, registry.StatusRunning, time.Now())
 	sess.ExitCode = nil
 	return s.DB.Update(sess)
 }
@@ -844,6 +846,74 @@ func (s *Service) RemoveSession(ref string) error {
 		_ = s.Tmux.KillWindow(sess.TmuxTarget)
 	}
 	return s.DB.Delete(sess.ID)
+}
+
+func (s *Service) PruneStopped(now time.Time) ([]registry.Session, error) {
+	return s.pruneStopped(now, false, true)
+}
+
+func (s *Service) PruneStoppedNow(dry bool) ([]registry.Session, error) {
+	return s.pruneStopped(time.Now(), dry, false)
+}
+
+func (s *Service) pruneStopped(now time.Time, dry, useTTL bool) ([]registry.Session, error) {
+	if s == nil || s.DB == nil {
+		return nil, nil
+	}
+	var ttl time.Duration
+	if useTTL {
+		if s.Cfg == nil {
+			ttl = 24 * time.Hour
+		} else {
+			ttl = s.Cfg.StoppedTTLDuration()
+		}
+		if ttl <= 0 {
+			return nil, nil
+		}
+	}
+	rows, err := s.DB.List(true)
+	if err != nil {
+		return nil, err
+	}
+	cutoff := now.Add(-ttl).Unix()
+	var out []registry.Session
+	for _, r := range rows {
+		if r.Status != registry.StatusStopped && r.Status != registry.StatusExited {
+			continue
+		}
+		if useTTL {
+			if r.StoppedAt == nil || *r.StoppedAt > cutoff {
+				continue
+			}
+		}
+		if !dry {
+			ref := r.Project + "/" + r.Name
+			if err := s.RemoveSession(ref); err != nil {
+				return out, err
+			}
+			ago := now.Sub(time.Unix(0, 0))
+			if r.StoppedAt != nil {
+				ago = now.Sub(time.Unix(*r.StoppedAt, 0))
+			}
+			log.Printf("devhub: pruned stopped session %s (stopped %s ago)", ref, FormatStoppedAge(ago))
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func FormatStoppedAge(d time.Duration) string {
+	if d < 0 {
+		d = -d
+	}
+	if d < time.Hour {
+		m := int(d.Minutes())
+		if m < 1 {
+			m = 1
+		}
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dh", int(d.Hours()))
 }
 
 func (s *Service) Kill(ref string) error {
@@ -873,7 +943,7 @@ func (s *Service) killWith(ref string, st registry.Status) error {
 	if sess.TmuxTarget != "" {
 		_ = s.Tmux.KillWindow(sess.TmuxTarget)
 	}
-	sess.Status = st
+	registry.ApplyStatus(&sess, st, time.Now())
 	sess.PanePID = 0
 	err = s.DB.Update(sess)
 	res := "ok"
@@ -933,7 +1003,7 @@ func (s *Service) Restart(ref string) error {
 			}
 			sess.TmuxTarget = target
 			sess.PanePID = pid
-			sess.Status = registry.StatusRunning
+			registry.ApplyStatus(&sess, registry.StatusRunning, time.Now())
 			sess.ExitCode = nil
 			sess.CreatedAt = time.Now()
 			sess.RestartCount++
@@ -970,7 +1040,7 @@ func (s *Service) Restart(ref string) error {
 	}
 	sess.TmuxTarget = target
 	sess.PanePID = pid
-	sess.Status = registry.StatusRunning
+	registry.ApplyStatus(&sess, registry.StatusRunning, time.Now())
 	sess.ExitCode = nil
 	sess.CreatedAt = time.Now()
 	sess.RestartCount++

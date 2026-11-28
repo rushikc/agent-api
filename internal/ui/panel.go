@@ -684,12 +684,16 @@ func (m panelModel) View() string {
 			if m.pathMissing(it.Session.Project) {
 				name += "  missing path"
 			}
+			status := string(it.Session.Status)
+			if it.Session.Status != registry.StatusRunning && it.Session.StoppedAt != nil {
+				status = status + " " + core.FormatStoppedAge(time.Since(time.Unix(*it.Session.StoppedAt, 0)))
+			}
 			raw = append(raw, []string{
 				cur,
 				here,
 				name,
 				kind,
-				string(it.Session.Status),
+				status,
 				monitor.FormatListenPorts(m.sessionPorts(it.Session.Project, it.Session.Name)),
 			})
 		}

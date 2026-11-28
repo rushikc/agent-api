@@ -104,6 +104,8 @@ func Run(cfg *config.Config, svc *core.Service) error {
 	go handleSIGHUP(ctx, cfg, svc)
 	_ = svc.ApplyTmuxConf()
 	_ = svc.Reconcile()
+	logPrune(svc, logf, time.Now())
+	go pruneLoop(ctx, svc, logf)
 	errCh := make(chan error, 2)
 	go func() { errCh <- api.ServeUnix(ctx, srv, cfg.SocketPath()) }()
 	if cfg.API.EnableTCP {
@@ -113,6 +115,37 @@ func Run(cfg *config.Config, svc *core.Service) error {
 		go func() { errCh <- api.ServeTCP(ctx, tcp, addr) }()
 	}
 	return <-errCh
+}
+
+func pruneLoop(ctx context.Context, svc *core.Service, logf *os.File) {
+	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			logPrune(svc, logf, now)
+		}
+	}
+}
+
+func logPrune(svc *core.Service, logf *os.File, now time.Time) {
+	pruned, err := svc.PruneStopped(now)
+	if err != nil && logf != nil {
+		_, _ = fmt.Fprintf(logf, "devhub: prune stopped: %v\n", err)
+		return
+	}
+	if logf == nil {
+		return
+	}
+	for _, s := range pruned {
+		ago := now.Sub(time.Unix(0, 0))
+		if s.StoppedAt != nil {
+			ago = now.Sub(time.Unix(*s.StoppedAt, 0))
+		}
+		_, _ = fmt.Fprintf(logf, "devhub: pruned stopped session %s/%s (stopped %s ago)\n", s.Project, s.Name, core.FormatStoppedAge(ago))
+	}
 }
 
 func handleSIGHUP(ctx context.Context, cfg *config.Config, svc *core.Service) {

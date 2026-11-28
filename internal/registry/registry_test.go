@@ -1,12 +1,16 @@
 package registry
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rushikesh/devhub/internal/tmux"
+
+	_ "modernc.org/sqlite"
 )
 
 func tempDB(t *testing.T) *DB {
@@ -104,6 +108,15 @@ func TestReconcile(t *testing.T) {
 	if v2.Status != StatusStopped {
 		t.Fatalf("missing pane should be stopped: %+v", v2)
 	}
+	if v2.StoppedAt == nil {
+		t.Fatal("stopped_at unset on reconcile")
+	}
+	if v1.StoppedAt != nil {
+		t.Fatal("running should not have stopped_at")
+	}
+	if dev.StoppedAt == nil {
+		t.Fatal("exited stopped_at unset")
+	}
 }
 
 func TestReconcileKeepsStopped(t *testing.T) {
@@ -148,6 +161,9 @@ func TestReconcileFakeTmux(t *testing.T) {
 	s, _ = db.GetByProjectName("krayon", "v1")
 	if s.Status != StatusExited || s.ExitCode == nil || *s.ExitCode != 1 {
 		t.Fatalf("%+v", s)
+	}
+	if s.StoppedAt == nil {
+		t.Fatal("exited stopped_at unset")
 	}
 }
 
@@ -215,5 +231,71 @@ func TestTouchTargetAndMatch(t *testing.T) {
 	}
 	if err := db.TouchTarget("dh-missing:@1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStoppedAtBackfill(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "devhub.db")
+	sqldb, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sqldb.Exec(`
+CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY);
+INSERT INTO schema_migrations(version) VALUES (7);
+CREATE TABLE sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  command TEXT,
+  cwd TEXT,
+  tmux_target TEXT,
+  pane_pid INTEGER,
+  created_at DATETIME NOT NULL,
+  status TEXT NOT NULL,
+  exit_code INTEGER,
+  restart_count INTEGER NOT NULL DEFAULT 0,
+  port INTEGER,
+  argv TEXT,
+  restart TEXT,
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(project, name)
+);
+INSERT INTO sessions (project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, restart_count, last_used_at)
+VALUES ('krayon','v1','active','','/tmp','dh-krayon:v1',1,'2020-01-01T00:00:00Z','running',0,1);
+INSERT INTO sessions (project, name, kind, command, cwd, tmux_target, pane_pid, created_at, status, restart_count, last_used_at)
+VALUES ('krayon','web','shadow','','/tmp','dh-shadow-krayon:web',0,'2020-01-01T00:00:00Z','stopped',0,1);
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqldb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Unix()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	after := time.Now().Unix()
+	run, err := db.GetByProjectName("krayon", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.StoppedAt != nil {
+		t.Fatalf("running stopped_at %v", run.StoppedAt)
+	}
+	web, err := db.GetByProjectName("krayon", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if web.StoppedAt == nil {
+		t.Fatal("backfill missed stopped row")
+	}
+	if *web.StoppedAt < before-1 || *web.StoppedAt > after+1 {
+		t.Fatalf("stopped_at %d not around migration %d-%d", *web.StoppedAt, before, after)
 	}
 }

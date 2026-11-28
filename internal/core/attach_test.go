@@ -46,6 +46,9 @@ func TestAttachRecreatesMissingTarget(t *testing.T) {
 	if row.Status != registry.StatusRunning {
 		t.Fatalf("status %s", row.Status)
 	}
+	if row.StoppedAt != nil {
+		t.Fatalf("stopped_at still set: %v", row.StoppedAt)
+	}
 }
 
 func TestMoveProjectUpdatesSessionCwd(t *testing.T) {
@@ -99,6 +102,9 @@ func TestReconcileMarksGoneTargetsStopped(t *testing.T) {
 	}
 	if got.Status != registry.StatusStopped {
 		t.Fatalf("status %s want stopped", got.Status)
+	}
+	if got.StoppedAt == nil {
+		t.Fatal("stopped_at unset")
 	}
 	all, _ := svc.List(true)
 	var found bool

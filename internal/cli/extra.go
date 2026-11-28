@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"syscall"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/rushikesh/devhub/internal/e2e"
 	"github.com/rushikesh/devhub/internal/hotkey"
 	"github.com/rushikesh/devhub/internal/monitor"
+	"github.com/rushikesh/devhub/internal/registry"
 	"github.com/rushikesh/devhub/internal/shell"
 	"github.com/rushikesh/devhub/internal/tmux"
 	"github.com/spf13/cobra"
@@ -134,6 +136,7 @@ func printDoctorChecks(cfg *config.Config) {
 		fmt.Printf("tmux: %s (need >= 3.3) ok=%v\n", v, ok)
 	}
 	printViewsDoctor()
+	printStoppedDoctor(cfg)
 	path := os.Getenv("PATH")
 	home, _ := os.UserHomeDir()
 	inPath := strings.Contains(path, filepath.Join(home, "bin")) || strings.Contains(path, filepath.Join(home, ".local", "bin"))
@@ -379,6 +382,49 @@ func newReloadCmd() *cobra.Command {
 			return nil
 		}),
 	}
+}
+
+func printStoppedDoctor(cfg *config.Config) {
+	ttl := cfg.StoppedTTLDuration()
+	ttlS := core.FormatStoppedAge(ttl)
+	path := cfg.DBPath()
+	if _, err := os.Stat(path); err != nil {
+		fmt.Printf("stopped sessions: 0 (ttl %s)\n", ttlS)
+		return
+	}
+	db, err := registry.Open(path)
+	if err != nil {
+		fmt.Printf("stopped sessions: 0 (ttl %s)\n", ttlS)
+		return
+	}
+	defer db.Close()
+	rows, err := db.List(true)
+	if err != nil {
+		fmt.Printf("stopped sessions: 0 (ttl %s)\n", ttlS)
+		return
+	}
+	n := 0
+	var oldest *int64
+	now := time.Now()
+	for _, r := range rows {
+		if r.Status != registry.StatusStopped && r.Status != registry.StatusExited {
+			continue
+		}
+		n++
+		if r.StoppedAt != nil && (oldest == nil || *r.StoppedAt < *oldest) {
+			oldest = r.StoppedAt
+		}
+	}
+	if n == 0 {
+		fmt.Printf("stopped sessions: 0 (ttl %s)\n", ttlS)
+		return
+	}
+	if oldest == nil {
+		fmt.Printf("stopped sessions: %d (ttl %s)\n", n, ttlS)
+		return
+	}
+	ago := core.FormatStoppedAge(now.Sub(time.Unix(*oldest, 0)))
+	fmt.Printf("stopped sessions: %d (oldest %s, ttl %s)\n", n, ago, ttlS)
 }
 
 func printV3Doctor() {

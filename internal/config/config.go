@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -151,6 +152,7 @@ type Config struct {
 	Scan                  ScanConfig          `yaml:"scan,omitempty"`
 	Hotkey                HotkeyConfig        `yaml:"hotkey,omitempty"`
 	StatusPorts           *bool               `yaml:"status_ports,omitempty"`
+	StoppedTTL            string              `yaml:"stopped_ttl,omitempty"`
 	path                  string
 	dir                   string
 	doc                   *yaml.Node
@@ -161,6 +163,21 @@ func (c *Config) StatusPortsOn() bool {
 		return true
 	}
 	return *c.StatusPorts
+}
+
+func (c *Config) StoppedTTLDuration() time.Duration {
+	s := ""
+	if c != nil {
+		s = strings.TrimSpace(c.StoppedTTL)
+	}
+	if s == "" {
+		s = "24h"
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 24 * time.Hour
+	}
+	return d
 }
 
 func Dir() (string, error) {

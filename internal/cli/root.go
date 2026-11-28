@@ -74,6 +74,7 @@ func newRoot() *cobra.Command {
 		newMonitorCmd(),
 		newJumpCmd(),
 		newShellCmd(),
+		newPruneCmd(),
 		newDoctorCmd(),
 		newDaemonCmd(),
 		newMCPCmd(),
@@ -273,6 +274,31 @@ func newKillCmd() *cobra.Command {
 			return svc.Kill(args[0])
 		}),
 	}
+}
+
+func newPruneCmd() *cobra.Command {
+	var dry bool
+	cmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Delete stopped and exited sessions now",
+		RunE: withService(func(svc *core.Service, args []string) error {
+			rows, err := svc.PruneStoppedNow(dry)
+			if err != nil {
+				return err
+			}
+			if dry {
+				for _, s := range rows {
+					fmt.Printf("%s/%s %s\n", s.Project, s.Name, s.Status)
+				}
+				fmt.Printf("would prune %d\n", len(rows))
+				return nil
+			}
+			fmt.Printf("pruned %d\n", len(rows))
+			return nil
+		}),
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "list what would be deleted")
+	return cmd
 }
 
 func newRestartCmd() *cobra.Command {

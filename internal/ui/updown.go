@@ -206,7 +206,7 @@ func (m updownModel) View() string {
 	if w == 0 {
 		w = 80
 	}
-	aligned := alignRows(raw, 3, w)
+	aligned := alignRows(raw, w, shrinkCol{Col: 3, Min: 1})
 	for i, cells := range aligned {
 		p := m.profiles[i]
 		state := m.stateOf(p)
@@ -221,7 +221,7 @@ func (m updownModel) View() string {
 		} else {
 			cells[2] = lipgloss.NewStyle().Render(cells[2])
 		}
-		b.WriteString(joinCells(cells) + "\n")
+		b.WriteString(fitLine(cells, w) + "\n")
 	}
 	if m.promptInit {
 		b.WriteString("\n" + mutedStyle.Render("no devhub.yaml, press i to create a starter, esc to cancel") + "\n")

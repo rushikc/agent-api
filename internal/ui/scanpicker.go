@@ -77,6 +77,8 @@ type scanModel struct {
 	err       string
 	width     int
 	height    int
+	offset    int
+	chrome    int
 	roots     []string
 	cacheAge  time.Duration
 	fromCache bool
@@ -147,6 +149,7 @@ func (m *scanModel) loadResult(res *scan.Result) {
 	}
 	m.applySort()
 	m.cursor = 0
+	m.offset = 0
 }
 
 func (m *scanModel) applySort() {
@@ -248,6 +251,7 @@ func (m scanModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.syncOffset()
 	case toastExpiredMsg:
 		return m.quit()
 	case scanDoneMsg:
@@ -259,6 +263,7 @@ func (m scanModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.fromCache = false
 		m.cacheAge = 0
 		m.loadResult(msg.res)
+		m.syncOffset()
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -360,9 +365,11 @@ func (m scanModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab":
 		m.tab = (m.tab + 1) % 3
 		m.cursor = 0
+		m.offset = 0
 	case "s":
 		m.sort = (m.sort + 1) % 3
 		m.applySort()
+		m.offset = 0
 	case "o":
 		if row, ok := m.current(vis); ok {
 			_ = exec.Command("open", row.Repo.Path).Start()
@@ -381,14 +388,94 @@ func (m scanModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.filter != "" {
 			m.filter = m.filter[:len(m.filter)-1]
 			m.cursor = 0
+			m.offset = 0
 		}
 	default:
 		if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
 			m.filter += string(msg.Runes)
 			m.cursor = 0
+			m.offset = 0
 		}
 	}
+	m.syncOffset()
 	return m, nil
+}
+
+func (m *scanModel) syncOffset() {
+	rows := m.listRows()
+	vis := len(m.visible())
+	if rows < 1 {
+		rows = 1
+	}
+	if m.cursor < m.offset {
+		m.offset = m.cursor
+	}
+	if m.cursor >= m.offset+rows {
+		m.offset = m.cursor - rows + 1
+	}
+	maxOff := vis - rows
+	if maxOff < 0 {
+		maxOff = 0
+	}
+	if m.offset > maxOff {
+		m.offset = maxOff
+	}
+	if m.offset < 0 {
+		m.offset = 0
+	}
+}
+
+func (m scanModel) listWidth() int {
+	listW := m.width * 3 / 5
+	if listW < 40 {
+		listW = m.width
+	}
+	return listW
+}
+
+func (m scanModel) scanHelp() string {
+	return renderHelp([]string{"space toggle", "a all", "enter apply", "e name", "tab filter", "s sort", "o finder", "c cursor", "r/R rescan", "esc/q"}, m.width)
+}
+
+func (m scanModel) chromeLines() int {
+	n := lipgloss.Height(renderHeader("scan projects", "x", m.width))
+	if m.privacy {
+		n++
+	}
+	if m.filter != "" {
+		n++
+	}
+	n++ // tabs/sort
+	if m.mode == scanEdit {
+		n++
+	}
+	if m.err != "" {
+		n += lipgloss.Height(renderError(m.err))
+	}
+	n += lipgloss.Height(m.scanHelp())
+	if m.width > 0 && m.width <= 80 {
+		n += 8 // stacked preview (title + fields)
+	}
+	return n
+}
+
+func (m scanModel) listRows() int {
+	if m.height <= 0 {
+		n := len(m.visible())
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	avail := m.height - m.chrome
+	if avail < 1 {
+		avail = 1
+	}
+	rows := avail - m.chromeLines()
+	if rows < 1 {
+		return 1
+	}
+	return rows
 }
 
 func (m scanModel) current(vis []int) (scanRow, bool) {
@@ -534,32 +621,22 @@ func (m scanModel) View() string {
 		b.WriteString("name: " + m.input.View() + "\n")
 	}
 	vis := m.visible()
-	listW := m.width * 3 / 5
-	if listW < 40 {
-		listW = m.width
-	}
+	listW := m.listWidth()
 	var list strings.Builder
 	if len(vis) == 0 {
 		list.WriteString(mutedStyle.Render("  no repositories") + "\n")
 	}
-	maxRows := m.height - 8
-	if maxRows < 5 {
-		maxRows = 12
-	}
-	start := 0
-	if m.cursor >= maxRows {
-		start = m.cursor - maxRows + 1
-	}
+	maxRows := m.listRows()
+	start := m.offset
 	end := start + maxRows
 	if end > len(vis) {
 		end = len(vis)
 	}
+	if start > end {
+		start = end
+	}
 	var scanRows [][]string
-	var scanIdx []int
 	for n, vi := range vis {
-		if n < start || n >= end {
-			continue
-		}
 		r := m.rows[vi]
 		mark := "[ ]"
 		if r.Checked {
@@ -576,16 +653,19 @@ func (m scanModel) View() string {
 		scanRows = append(scanRows, []string{
 			cur, mark, r.AddName, shortenPath(r.Repo.Path), strings.Join(r.Repo.Stack, ","), r.Repo.Branch, formatRel(time.Since(r.Repo.LastActivity)), added,
 		})
-		scanIdx = append(scanIdx, n)
 	}
-	aligned := alignRows(scanRows, 3, listW)
-	for i, cells := range aligned {
-		if scanIdx[i] == m.cursor {
-			for j := range cells {
-				cells[j] = selStyle.Render(cells[j])
-			}
+	aligned := alignRows(scanRows, listW,
+		shrinkCol{Col: 3, Min: 0},
+		shrinkCol{Col: 5, Min: 8},
+		shrinkCol{Col: 2, Min: 10},
+		shrinkCol{Col: 4, Min: 4},
+	)
+	for n := start; n < end; n++ {
+		line := padTruncate(fitLine(aligned[n], listW), listW)
+		if n == m.cursor {
+			line = selStyle.Render(line)
 		}
-		list.WriteString(joinCells(cells) + "\n")
+		list.WriteString(line + "\n")
 	}
 	preview := mutedStyle.Render("select a repo")
 	if row, ok := m.current(vis); ok {
@@ -600,14 +680,38 @@ func (m scanModel) View() string {
 		}, "\n")
 	}
 	if m.width > 80 {
-		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(listW).Render(list.String()), "  ", lipgloss.NewStyle().Width(m.width-listW-2).Render(preview)))
+		previewW := m.width - listW - 2
+		if previewW < 1 {
+			previewW = 1
+		}
+		var pb strings.Builder
+		for i, line := range strings.Split(preview, "\n") {
+			if i > 0 {
+				pb.WriteByte('\n')
+			}
+			pb.WriteString(padTruncate(line, previewW))
+		}
+		preview = clampTop(pb.String(), maxRows)
+		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, strings.TrimRight(list.String(), "\n"), "  ", preview))
 	} else {
 		b.WriteString(list.String())
 		b.WriteString("\n" + preview + "\n")
 	}
-	b.WriteString("\n" + renderError(m.err) + "\n")
-	b.WriteString(renderHelp([]string{"space toggle", "a all", "enter apply", "e name", "tab filter", "s sort", "o finder", "c cursor", "r/R rescan", "esc/q"}, m.width))
-	return b.String()
+	if m.err != "" {
+		b.WriteString("\n" + renderError(m.err) + "\n")
+	}
+	if !strings.HasSuffix(b.String(), "\n") {
+		b.WriteByte('\n')
+	}
+	b.WriteString(m.scanHelp())
+	capH := 0
+	if m.height > 0 {
+		capH = m.height - m.chrome
+		if capH < 1 {
+			capH = 1
+		}
+	}
+	return clampTop(b.String(), capH)
 }
 
 func emptyDash(s string) string {

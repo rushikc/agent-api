@@ -247,7 +247,7 @@ func (m janitorModel) View() string {
 		if w == 0 {
 			w = 80
 		}
-		aligned := alignRows(raw, 4, w)
+		aligned := alignRows(raw, w, shrinkCol{Col: 4, Min: 1})
 		for i, cells := range aligned {
 			if i == m.cursor {
 				cells[0] = selStyle.Render(cells[0])
@@ -255,7 +255,7 @@ func (m janitorModel) View() string {
 					cells[j] = selStyle.Render(cells[j])
 				}
 			}
-			b.WriteString(joinCells(cells) + "\n")
+			b.WriteString(fitLine(cells, w) + "\n")
 		}
 	case 1:
 		raw := make([][]string, 0, len(m.orphans))
@@ -270,14 +270,14 @@ func (m janitorModel) View() string {
 		if w == 0 {
 			w = 80
 		}
-		aligned := alignRows(raw, 4, w)
+		aligned := alignRows(raw, w, shrinkCol{Col: 4, Min: 1})
 		for i, cells := range aligned {
 			if i == m.cursor {
 				for j := range cells {
 					cells[j] = selStyle.Render(cells[j])
 				}
 			}
-			b.WriteString(joinCells(cells) + "\n")
+			b.WriteString(fitLine(cells, w) + "\n")
 		}
 	default:
 		if len(m.idle) == 0 {

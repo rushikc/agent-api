@@ -122,6 +122,7 @@ type panelModel struct {
 	scan      scanModel
 	child     tea.Model
 	cursor    int
+	offset    int
 	filter    string
 	err       string
 	confirm   string // "session:proj/name" or "project:name"
@@ -134,6 +135,7 @@ type panelModel struct {
 
 func newPanel(svc *core.Service, from string) (panelModel, error) {
 	m := panelModel{svc: svc, scan: openScanFromCache(svc), from: from, startedAt: time.Now()}
+	m.scan.chrome = 1
 	if err := m.reloadSessions(); err != nil {
 		return panelModel{}, err
 	}
@@ -197,6 +199,7 @@ func (m *panelModel) applyFilter() {
 	if m.cursor < 0 {
 		m.cursor = 0
 	}
+	m.offset = 0
 }
 
 func (m panelModel) len() int {
@@ -271,6 +274,19 @@ func (m panelModel) projectHasPorts(project string) bool {
 }
 
 func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if sz, ok := msg.(tea.WindowSizeMsg); ok {
+		m.width, m.height = sz.Width, sz.Height
+		m.scan.width, m.scan.height = sz.Width, sz.Height
+		m.scan.chrome = 1
+		m.syncOffset()
+		if m.child != nil {
+			return m.updateChild(msg)
+		}
+		if m.tab == panelTabScan {
+			return m.updateScan(msg)
+		}
+		return m, nil
+	}
 	if _, ok := msg.(backMsg); ok {
 		if !m.startedAt.IsZero() && time.Since(m.startedAt) < backDebounce {
 			return m, nil
@@ -295,12 +311,13 @@ func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateScan(msg)
 	}
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
-		m.scan.width, m.scan.height = msg.Width, msg.Height
-		return m, nil
 	case tea.KeyMsg:
-		return m.updateList(msg)
+		next, cmd := m.updateList(msg)
+		if p, ok := next.(panelModel); ok {
+			p.syncOffset()
+			return p, cmd
+		}
+		return next, cmd
 	}
 	return m, nil
 }
@@ -329,8 +346,58 @@ func (m *panelModel) switchTab(delta int) {
 	n := len(panelTabNames)
 	m.tab = (m.tab + delta%n + n) % n
 	m.cursor = 0
+	m.offset = 0
 	m.filter = ""
 	m.applyFilter()
+}
+
+func (m *panelModel) syncOffset() {
+	rows := m.listRows()
+	n := m.len()
+	if rows < 1 {
+		rows = 1
+	}
+	if m.cursor < m.offset {
+		m.offset = m.cursor
+	}
+	if m.cursor >= m.offset+rows {
+		m.offset = m.cursor - rows + 1
+	}
+	maxOff := n - rows
+	if maxOff < 0 {
+		maxOff = 0
+	}
+	if m.offset > maxOff {
+		m.offset = maxOff
+	}
+	if m.offset < 0 {
+		m.offset = 0
+	}
+}
+
+func (m panelModel) listRows() int {
+	if m.height <= 0 {
+		n := m.len()
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	avail := m.height - 1 // tab bar
+	if m.confirm != "" {
+		avail--
+	}
+	if m.filter != "" {
+		avail -= 2
+	}
+	if m.err != "" {
+		avail--
+	}
+	avail-- // help
+	if avail < 1 {
+		return 1
+	}
+	return avail
 }
 
 func (m panelModel) scanStealsArrows() bool {
@@ -434,11 +501,13 @@ func (m panelModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursor > 0 {
 			m.cursor--
 		}
+		m.syncOffset()
 		return m, nil
 	case "down", "j":
 		if m.cursor < m.len()-1 {
 			m.cursor++
 		}
+		m.syncOffset()
 		return m, nil
 	case "enter":
 		return m.act()
@@ -577,8 +646,10 @@ func (m panelModel) View() string {
 		return m.child.View()
 	}
 	if m.tab == panelTabScan {
+		m.scan.chrome = 1
+		m.scan.width, m.scan.height = m.width, m.height
 		head := m.tabBar() + "\n"
-		return head + m.scan.View()
+		return clampTop(head+m.scan.View(), m.height)
 	}
 	var b strings.Builder
 	b.WriteString(m.tabBar() + "\n")
@@ -592,7 +663,11 @@ func (m panelModel) View() string {
 			break
 		}
 		raw := make([][]string, 0, len(m.sFiltered))
+		start, end := m.windowBounds(len(m.sFiltered))
 		for i, it := range m.sFiltered {
+			if i < start || i >= end {
+				continue
+			}
 			kind := "active"
 			if it.Session.Kind == registry.KindShadow {
 				kind = "shadow"
@@ -618,19 +693,20 @@ func (m panelModel) View() string {
 				monitor.FormatListenPorts(m.sessionPorts(it.Session.Project, it.Session.Name)),
 			})
 		}
-		aligned := alignRows(raw, 2, m.listWidth())
+		aligned := alignRows(raw, m.listWidth(), shrinkCol{Col: 2, Min: 10})
 		for i, cells := range aligned {
-			it := m.sFiltered[i]
+			it := m.sFiltered[start+i]
 			missing := m.pathMissing(it.Session.Project)
 			stopped := it.Session.Status != registry.StatusRunning
-			st := rowStyle(it.Session.Kind, i == m.cursor)
+			sel := start+i == m.cursor
+			st := rowStyle(it.Session.Kind, sel)
 			if missing || stopped {
 				st = dimStyle
-			} else if i == m.cursor {
+			} else if sel {
 				st = selStyle
 			}
 			cur := cells[0]
-			if i == m.cursor {
+			if sel {
 				cur = selStyle.Render(cur)
 			}
 			here := cells[1]
@@ -643,7 +719,7 @@ func (m panelModel) View() string {
 			} else {
 				ports = st.Render(cells[5])
 			}
-			b.WriteString(joinCells([]string{cur, here, name, kind, status, ports}) + "\n")
+			b.WriteString(fitLine([]string{cur, here, name, kind, status, ports}, m.listWidth()) + "\n")
 		}
 	case panelTabProjects:
 		if len(m.pFiltered) == 0 {
@@ -651,7 +727,11 @@ func (m panelModel) View() string {
 			break
 		}
 		raw := make([][]string, 0, len(m.pFiltered))
+		start, end := m.windowBounds(len(m.pFiltered))
 		for i, n := range m.pFiltered {
+			if i < start || i >= end {
+				continue
+			}
 			path := ""
 			if m.svc.Cfg != nil {
 				path = m.svc.Cfg.Projects[n]
@@ -670,20 +750,21 @@ func (m panelModel) View() string {
 			}
 			raw = append(raw, []string{cur, n, fmt.Sprintf("(%d)", count), dot, path})
 		}
-		aligned := alignRows(raw, 4, m.listWidth())
+		aligned := alignRows(raw, m.listWidth(), shrinkCol{Col: 4, Min: 0}, shrinkCol{Col: 1, Min: 10})
 		for i, cells := range aligned {
-			n := m.pFiltered[i]
+			n := m.pFiltered[start+i]
 			missing := m.pathMissing(n)
+			sel := start+i == m.cursor
 			cur := cells[0]
-			if i == m.cursor {
+			if sel {
 				cur = selStyle.Render(cur)
 			}
 			name, count, dot, path := cells[1], cells[2], cells[3], cells[4]
 			if missing {
-				b.WriteString(joinCells([]string{cur, dimStyle.Render(name), dimStyle.Render(count), dimStyle.Render(dot), dimStyle.Render(path)}) + "\n")
+				b.WriteString(fitLine([]string{cur, dimStyle.Render(name), dimStyle.Render(count), dimStyle.Render(dot), dimStyle.Render(path)}, m.listWidth()) + "\n")
 				continue
 			}
-			if i == m.cursor {
+			if sel {
 				name = selStyle.Render(name)
 			}
 			if m.runningCount(n) == 0 {
@@ -692,24 +773,29 @@ func (m panelModel) View() string {
 			if strings.TrimSpace(cells[3]) != "" {
 				dot = selStyle.Render(cells[3])
 			}
-			b.WriteString(joinCells([]string{cur, name, count, dot, path}) + "\n")
+			b.WriteString(fitLine([]string{cur, name, count, dot, path}, m.listWidth()) + "\n")
 		}
 	case panelTabActions:
 		raw := make([][]string, 0, len(panelActions))
+		start, end := m.windowBounds(len(panelActions))
 		for i, a := range panelActions {
+			if i < start || i >= end {
+				continue
+			}
 			cur := " "
 			if i == m.cursor {
 				cur = ">"
 			}
 			raw = append(raw, []string{cur, a.Name})
 		}
-		aligned := alignRows(raw, 1, m.listWidth())
+		aligned := alignRows(raw, m.listWidth(), shrinkCol{Col: 1, Min: 1})
 		for i, cells := range aligned {
 			cur, name := cells[0], cells[1]
-			if i == m.cursor {
-				b.WriteString(selStyle.Render(joinCells([]string{cur, name})) + "\n")
+			line := fitLine([]string{cur, name}, m.listWidth())
+			if start+i == m.cursor {
+				b.WriteString(selStyle.Render(line) + "\n")
 			} else {
-				b.WriteString(joinCells([]string{cur, name}) + "\n")
+				b.WriteString(line + "\n")
 			}
 		}
 	}
@@ -720,7 +806,22 @@ func (m panelModel) View() string {
 		b.WriteString(renderError(m.err) + "\n")
 	}
 	b.WriteString(renderHelp([]string{"←/→ or tab switch", "↑/↓ move", "enter open/new", "d delete", "esc"}, m.width))
-	return b.String()
+	return clampTop(b.String(), m.height)
+}
+
+func (m panelModel) windowBounds(n int) (int, int) {
+	if m.height <= 0 {
+		return 0, n
+	}
+	start := m.offset
+	end := start + m.listRows()
+	if end > n {
+		end = n
+	}
+	if start > end {
+		start = end
+	}
+	return start, end
 }
 
 func (m panelModel) tabBar() string {

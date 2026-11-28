@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/rushikesh/devhub/internal/core"
 	"github.com/rushikesh/devhub/internal/monitor"
 	"github.com/rushikesh/devhub/internal/registry"
@@ -53,7 +54,7 @@ func renderHeader(title, subtitle string, width int) string {
 		line += "  " + mutedStyle.Render(subtitle)
 	}
 	if width > 0 {
-		return lipgloss.NewStyle().Width(width).Render(line)
+		return ansi.Truncate(line, width, "…")
 	}
 	return line
 }
@@ -61,7 +62,7 @@ func renderHeader(title, subtitle string, width int) string {
 func renderHelp(keys []string, width int) string {
 	s := helpStyle.Render(strings.Join(keys, "  ·  "))
 	if width > 0 {
-		return lipgloss.NewStyle().Width(width).Render(s)
+		return ansi.Truncate(s, width, "…")
 	}
 	return s
 }

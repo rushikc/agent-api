@@ -357,7 +357,7 @@ func (m shadowsModel) View() string {
 		if w == 0 {
 			w = 80
 		}
-		aligned := alignRows(raw, 8, w)
+		aligned := alignRows(raw, w, shrinkCol{Col: 8, Min: 1})
 		for i, cells := range aligned {
 			s := m.filtered[i].Session
 			st := rowStyle(s.Kind, i == m.cursor)
@@ -371,7 +371,7 @@ func (m shadowsModel) View() string {
 			for j := 4; j < len(cells); j++ {
 				cells[j] = st.Render(cells[j])
 			}
-			b.WriteString(joinCells(cells) + "\n")
+			b.WriteString(fitLine(cells, w) + "\n")
 		}
 	}
 	b.WriteString("\n" + renderError(m.err) + "\n")

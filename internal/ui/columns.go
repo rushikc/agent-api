@@ -4,9 +4,17 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
-func alignRows(rows [][]string, flexCol, maxWidth int) [][]string {
+// shrinkCol is a column that may be truncated so a row fits maxWidth.
+// Min 0 means the column may be dropped entirely.
+type shrinkCol struct {
+	Col int
+	Min int
+}
+
+func alignRows(rows [][]string, maxWidth int, shrink ...shrinkCol) [][]string {
 	if len(rows) == 0 {
 		return rows
 	}
@@ -31,23 +39,34 @@ func alignRows(rows [][]string, flexCol, maxWidth int) [][]string {
 			}
 		}
 	}
-	const gap = 2
-	total := 0
-	for i, w := range widths {
-		if i > 0 {
-			total += gap
+	if maxWidth > 0 {
+		for _, sc := range shrink {
+			if sc.Col < 0 || sc.Col >= cols {
+				continue
+			}
+			total := columnsTotal(widths)
+			if total <= maxWidth {
+				break
+			}
+			over := total - maxWidth
+			minW := sc.Min
+			if minW < 0 {
+				minW = 0
+			}
+			can := widths[sc.Col] - minW
+			if can <= 0 {
+				continue
+			}
+			cut := over
+			if cut > can {
+				cut = can
+			}
+			widths[sc.Col] -= cut
 		}
-		total += w
-	}
-	if maxWidth > 0 && total > maxWidth && flexCol >= 0 && flexCol < cols {
-		over := total - maxWidth
-		newW := widths[flexCol] - over
-		if newW < 1 {
-			newW = 1
-		}
-		widths[flexCol] = newW
 		for i := range out {
-			out[i][flexCol] = truncateDisplay(out[i][flexCol], newW)
+			for j := range out[i] {
+				out[i][j] = truncateDisplay(out[i][j], widths[j])
+			}
 		}
 	}
 	for i := range out {
@@ -58,8 +77,66 @@ func alignRows(rows [][]string, flexCol, maxWidth int) [][]string {
 	return out
 }
 
+func columnsTotal(widths []int) int {
+	const gap = 2
+	total := 0
+	n := 0
+	for _, w := range widths {
+		if w <= 0 {
+			continue
+		}
+		if n > 0 {
+			total += gap
+		}
+		total += w
+		n++
+	}
+	return total
+}
+
 func joinCells(cells []string) string {
-	return strings.Join(cells, "  ")
+	parts := make([]string, 0, len(cells))
+	for _, c := range cells {
+		if c == "" {
+			continue
+		}
+		parts = append(parts, c)
+	}
+	return strings.Join(parts, "  ")
+}
+
+func fitLine(cells []string, maxWidth int) string {
+	line := joinCells(cells)
+	if maxWidth > 0 {
+		line = ansi.Truncate(line, maxWidth, "…")
+	}
+	return line
+}
+
+func padTruncate(s string, w int) string {
+	if w <= 0 {
+		return ansi.Truncate(s, 0, "")
+	}
+	s = ansi.Truncate(s, w, "…")
+	return padDisplay(s, w)
+}
+
+func clampTop(s string, n int) string {
+	if n <= 0 {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) <= n {
+		return s
+	}
+	return strings.Join(lines[:n], "\n")
+}
+
+func lineCount(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
 }
 
 func padDisplay(s string, w int) string {

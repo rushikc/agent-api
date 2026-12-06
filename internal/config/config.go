@@ -136,12 +136,20 @@ type AlertWhen struct {
 	For    string  `yaml:"for"`
 }
 
+// Script is a saved command that runs inside a named terminal.
+type Script struct {
+	Command string `yaml:"command"`
+	Cwd     string `yaml:"cwd"`
+	Project string `yaml:"project"`
+}
+
 type Config struct {
 	Prefix                string              `yaml:"prefix"`
 	Keys                  Keys                `yaml:"keys"`
 	Projects              map[string]string   `yaml:"projects"`
 	ProjectColors         map[string]string   `yaml:"project_colors"`
 	DefaultShadowCommands map[string][]string `yaml:"default_shadow_commands"`
+	Scripts               map[string]Script   `yaml:"scripts,omitempty"`
 	API                   APIConfig           `yaml:"api"`
 	MCP                   MCPConfig           `yaml:"mcp"`
 	Skills                SkillsConfig        `yaml:"skills"`
@@ -291,6 +299,7 @@ func (c *Config) marshalMinimal() ([]byte, error) {
 		Projects              map[string]string   `yaml:"projects"`
 		ProjectColors         map[string]string   `yaml:"project_colors,omitempty"`
 		DefaultShadowCommands map[string][]string `yaml:"default_shadow_commands,omitempty"`
+		Scripts               map[string]Script   `yaml:"scripts,omitempty"`
 	}
 	return yaml.Marshal(mini{
 		Prefix:                c.Prefix,
@@ -298,6 +307,7 @@ func (c *Config) marshalMinimal() ([]byte, error) {
 		Projects:              c.Projects,
 		ProjectColors:         c.ProjectColors,
 		DefaultShadowCommands: c.DefaultShadowCommands,
+		Scripts:               c.Scripts,
 	})
 }
 
@@ -312,6 +322,9 @@ func (c *Config) patchDoc() {
 	}
 	if hasYAMLKey(root, "default_shadow_commands") {
 		setYAMLKey(root, "default_shadow_commands", c.DefaultShadowCommands, false)
+	}
+	if hasYAMLKey(root, "scripts") || len(c.Scripts) > 0 {
+		setYAMLKey(root, "scripts", c.Scripts, true)
 	}
 	if hasYAMLKey(root, "prefix") && c.Prefix != "" {
 		setYAMLKey(root, "prefix", c.Prefix, false)

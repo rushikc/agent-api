@@ -1297,6 +1297,91 @@ func (s *Service) rollbackWindow(target string) {
 	_ = s.Tmux.KillWindow(target)
 }
 
+var scriptNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// ValidScriptName reports whether name can be a dev shortcut.
+func ValidScriptName(name string) error {
+	if !scriptNameRE.MatchString(name) {
+		return fmt.Errorf("shortcut name must be letters, digits, _ or -")
+	}
+	return nil
+}
+
+// SaveScript stores a command to run later with dev <name>. An existing name is replaced.
+func (s *Service) SaveScript(name, command, cwd string) error {
+	if s == nil || s.Cfg == nil {
+		return fmt.Errorf("config is not set")
+	}
+	name = strings.TrimSpace(name)
+	if err := ValidScriptName(name); err != nil {
+		return err
+	}
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return fmt.Errorf("command is required")
+	}
+	if strings.ContainsAny(command, "\r\n") {
+		return fmt.Errorf("command must be one line")
+	}
+	project, err := s.resolveProject("")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(cwd) == "" {
+		cwd, err = s.Cfg.ProjectPath(project)
+		if err != nil {
+			return err
+		}
+	}
+	if s.Cfg.Scripts == nil {
+		s.Cfg.Scripts = map[string]config.Script{}
+	}
+	s.Cfg.Scripts[name] = config.Script{Command: command, Cwd: cwd, Project: project}
+	return s.Cfg.Save()
+}
+
+// RunScript opens an active terminal named after the shortcut and types its command.
+// A live window is attached and the command is not typed again.
+func (s *Service) RunScript(name string) error {
+	if s == nil || s.Cfg == nil {
+		return fmt.Errorf("config is not set")
+	}
+	script, ok := s.Cfg.Scripts[name]
+	if !ok || strings.TrimSpace(script.Command) == "" {
+		return fmt.Errorf("no script %q", name)
+	}
+	if script.Project == "" {
+		return fmt.Errorf("script %q has no project", name)
+	}
+	ref := script.Project + "/" + name
+	existing, err := s.DB.GetByProjectName(script.Project, name)
+	if err == nil {
+		if existing.Kind != registry.KindActive {
+			return fmt.Errorf("%s is not a terminal", ref)
+		}
+		if s.sessionLive(existing) {
+			return s.Attach(ref)
+		}
+		if existing.Status == registry.StatusRunning {
+			registry.ApplyStatus(&existing, registry.StatusStopped, time.Now())
+			if err := s.DB.Update(existing); err != nil {
+				return err
+			}
+		}
+	}
+	sess, err := s.NewActiveIn(script.Project, name, script.Cwd, nil)
+	if err != nil {
+		return err
+	}
+	if sess.TmuxTarget == "" {
+		return fmt.Errorf("script %s has no pane", name)
+	}
+	if err := s.Tmux.SendLiteral(sess.TmuxTarget, script.Command); err != nil {
+		return err
+	}
+	return s.Attach(ref)
+}
+
 func (s *Service) resolveProject(project string) (string, error) {
 	if project != "" {
 		if _, err := s.Cfg.ProjectPath(project); err != nil {
@@ -1367,6 +1452,10 @@ func PbcopyPath() string {
 	return "/usr/bin/pbcopy"
 }
 
+// tmuxDefaultStatusFormat is the tmux 3.8 built-in status-format[0]: left,
+// window list, right. Kept here so a blank row can sit above it.
+const tmuxDefaultStatusFormat = "#[align=left range=left #{E:status-left-style}]#[push-default]#{T;=/#{status-left-length}:status-left}#[pop-default]#[norange default]#[list=on align=#{status-justify}]#[list=left-marker]<#[list=right-marker]>#[list=on]#{W:#[range=window|#{window_index} #{E:window-status-style}#{?#{&&:#{window_last_flag},#{!=:#{E:window-status-last-style},default}}, #{E:window-status-last-style},}#{?#{&&:#{window_bell_flag},#{!=:#{E:window-status-bell-style},default}}, #{E:window-status-bell-style},#{?#{&&:#{||:#{window_activity_flag},#{window_silence_flag}},#{!=:#{E:window-status-activity-style},default}}, #{E:window-status-activity-style},}}]#[push-default]#{T:window-status-format}#[pop-default]#[norange default]#{?loop_last_flag,,#{E:window-status-separator}},#[range=window|#{window_index} list=focus #{?#{!=:#{E:window-status-current-style},default},#{E:window-status-current-style},#{E:window-status-style}}#{?#{&&:#{window_last_flag},#{!=:#{E:window-status-last-style},default}}, #{E:window-status-last-style},}#{?#{&&:#{window_bell_flag},#{!=:#{E:window-status-bell-style},default}}, #{E:window-status-bell-style},#{?#{&&:#{||:#{window_activity_flag},#{window_silence_flag}},#{!=:#{E:window-status-activity-style},default}}, #{E:window-status-activity-style},}}]#[push-default]#{T:window-status-current-format}#[pop-default]#[norange list=on default]#{?loop_last_flag,,#{E:window-status-separator}}}#[nolist align=right range=right #{E:status-right-style}]#[push-default]#{T;=/#{status-right-length}:status-right}#[pop-default]#[norange default]"
+
 func RenderTmuxConf(cfg *config.Config, exe string) string {
 	prefix := config.DefaultPrefix
 	if cfg != nil && cfg.Prefix != "" {
@@ -1387,6 +1476,12 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	fmt.Fprintf(&b, "set-option -g status-right %s\n", Quote("#("+exeQ+" status --short)"))
 	b.WriteString("set-option -g window-status-format '#[fg=black]#{@project}:#W#[default]'\n")
 	b.WriteString("set-option -g window-status-current-format '#[bold,fg=black,bg=#{@color}] #{@project}:#W #[default]'\n")
+	// One blank row between the shell and the status text. tmux draws
+	// status-format[0] on the row closest to the pane, so the built-in
+	// status line moves to status-format[1].
+	b.WriteString("set-option -g status 2\n")
+	b.WriteString("set-option -g status-format[0] '#[fill=default,bg=default]'\n")
+	b.WriteString("set-option -g status-format[1] '" + tmuxDefaultStatusFormat + "'\n")
 	b.WriteString("set-option -g mouse on\n")
 	b.WriteString("set-option -g set-clipboard on\n")
 	b.WriteString("if-shell -F '#{!=:#{mode-keys},vi}' 'set-option -gw mode-keys vi'\n")

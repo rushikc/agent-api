@@ -214,6 +214,13 @@ func (c *CLI) SendKeys(target, keys string) error {
 	return c.run("send-keys", "-t", target, keys)
 }
 
+func (c *CLI) SendLiteral(target, text string) error {
+	if err := c.run("send-keys", "-t", target, "-l", "--", text); err != nil {
+		return err
+	}
+	return c.run("send-keys", "-t", target, "Enter")
+}
+
 func (c *CLI) HasPane(target string) (bool, error) {
 	panes, err := c.ListPanes()
 	if err != nil {

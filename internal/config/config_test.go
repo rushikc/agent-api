@@ -151,3 +151,34 @@ func TestHashColorStable(t *testing.T) {
 		t.Fatal(HashColor("doc-mate"))
 	}
 }
+
+func TestScriptsSurviveSave(t *testing.T) {
+	dir := t.TempDir()
+	proj := t.TempDir()
+	cfg := Default().WithDir(dir)
+	cfg.Projects = map[string]string{"app": proj}
+	cfg.Scripts = map[string]Script{
+		"local-api": {Command: "python3 test.py", Cwd: proj, Project: "app"},
+	}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AddProject("other", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ConfigName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loaded Config
+	if err := yaml.Unmarshal(got, &loaded); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := loaded.Scripts["local-api"]
+	if !ok || s.Command != "python3 test.py" || s.Cwd != proj || s.Project != "app" {
+		t.Fatalf("scripts %+v\n%s", loaded.Scripts, got)
+	}
+	if _, ok := loaded.Projects["other"]; !ok {
+		t.Fatalf("project missing:\n%s", got)
+	}
+}

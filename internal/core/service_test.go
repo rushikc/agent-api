@@ -110,6 +110,15 @@ func TestRenderTmuxConf(t *testing.T) {
 	if contains(winFmt, "fg=#{@color}") {
 		t.Fatalf("inactive window title must not use project color: %s", winFmt)
 	}
+	if !contains(s, "set-option -g status 2\n") {
+		t.Fatal("status bar must be two rows")
+	}
+	if !contains(s, "set-option -g status-format[0] '#[fill=default,bg=default]'\n") {
+		t.Fatal("top status row must be a blank gap")
+	}
+	if !contains(s, "set-option -g status-format[1] '"+tmuxDefaultStatusFormat+"'\n") {
+		t.Fatal("bottom status row must keep the built-in status line")
+	}
 }
 
 func contains(s, sub string) bool {

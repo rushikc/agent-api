@@ -604,6 +604,20 @@ func (f *Fake) SendKeys(target, keys string) error {
 	return nil
 }
 
+func (f *Fake) SendLiteral(target, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return f.Fail
+	}
+	f.record(Call{Op: "send-keys", Target: target, Command: []string{"-l", text}})
+	if f.window(target) == nil {
+		return fmt.Errorf("no pane %s", target)
+	}
+	f.record(Call{Op: "send-keys", Target: target, Command: []string{"Enter"}})
+	return nil
+}
+
 func (f *Fake) HasPane(target string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

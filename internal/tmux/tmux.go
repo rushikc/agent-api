@@ -101,6 +101,8 @@ type Client interface {
 	RespawnPane(opts RespawnOpts) error
 	HasPane(target string) (bool, error)
 	SendKeys(target, keys string) error
+	// SendLiteral types text into the pane, then Enter. Spaces stay intact.
+	SendLiteral(target, text string) error
 }
 
 func ProjectSession(project string) string {

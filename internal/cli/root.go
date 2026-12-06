@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,10 +23,46 @@ import (
 )
 
 func Execute() {
-	if err := newRoot().Execute(); err != nil {
+	root := newRoot()
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		if _, _, err := root.Find(os.Args[1:]); err != nil {
+			err = dispatchScript(os.Args[1:])
+			if err == nil {
+				return
+			}
+			if !errors.Is(err, errNoScript) {
+				fmt.Fprintln(os.Stderr, binName()+":", err)
+				os.Exit(1)
+			}
+		}
+	}
+	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, binName()+":", err)
 		os.Exit(1)
 	}
+}
+
+var errNoScript = errors.New("no script")
+
+// dispatchScript runs a saved shortcut when args[0] is not a built-in command.
+func dispatchScript(args []string) error {
+	if len(args) == 0 {
+		return errNoScript
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	script, ok := cfg.Scripts[args[0]]
+	if !ok || strings.TrimSpace(script.Command) == "" {
+		return errNoScript
+	}
+	if len(args) != 1 {
+		return fmt.Errorf("%s does not take arguments", args[0])
+	}
+	return withService(func(svc *core.Service, _ []string) error {
+		return svc.RunScript(args[0])
+	})(nil, nil)
 }
 
 func newRoot() *cobra.Command {
@@ -56,6 +93,7 @@ func newRoot() *cobra.Command {
 	}
 	cmd.AddCommand(
 		newNewCmd(),
+		newAddScriptCmd(),
 		newShadowCmd(),
 		newLsCmd(),
 		newPeekCmd(),
@@ -140,6 +178,57 @@ func withServiceOpt(needTmux bool, fn func(*core.Service, []string) error) func(
 		}
 		return fn(svc, args)
 	}
+}
+
+func newAddScriptCmd() *cobra.Command {
+	var name string
+	var cmd *cobra.Command
+	cmd = &cobra.Command{
+		Use:   "add-script <command>",
+		Short: "Save a command to run later in a named terminal",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: withService(func(svc *core.Service, args []string) error {
+			command := strings.Join(args, " ")
+			if name == "" {
+				if !interactiveTTY() {
+					return fmt.Errorf("pass --name when stdin is not a terminal")
+				}
+				fmt.Fprint(os.Stdout, "shortcut name: ")
+				line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+				if err != nil {
+					return err
+				}
+				name = strings.TrimSpace(line)
+			}
+			if err := scriptNameAllowed(cmd.Root(), name); err != nil {
+				return err
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if err := svc.SaveScript(name, command, cwd); err != nil {
+				return err
+			}
+			fmt.Printf("saved %s: %s\n", name, strings.TrimSpace(command))
+			return nil
+		}),
+	}
+	cmd.Flags().StringVar(&name, "name", "", "shortcut name (skips the prompt)")
+	return cmd
+}
+
+func scriptNameAllowed(root *cobra.Command, name string) error {
+	if err := core.ValidScriptName(name); err != nil {
+		return err
+	}
+	if root == nil {
+		return nil
+	}
+	if _, _, err := root.Find([]string{name}); err == nil {
+		return fmt.Errorf("%q is a dev command", name)
+	}
+	return nil
 }
 
 func newNewCmd() *cobra.Command {

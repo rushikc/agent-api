@@ -12,7 +12,7 @@ import (
 	"github.com/rushikesh/devhub/internal/config"
 )
 
-func TestMouseDragEndCopiesAndLeavesCopyMode(t *testing.T) {
+func TestMouseDragEndCopiesWithoutLeavingCopyMode(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
@@ -106,8 +106,8 @@ func TestMouseDragEndCopiesAndLeavesCopyMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pane_in_mode: %v %s", err, mode)
 	}
-	if strings.TrimSpace(mode) != "0" {
-		t.Fatalf("should leave copy-mode after copy-pipe-and-cancel, pane_in_mode=%q", mode)
+	if strings.TrimSpace(mode) != "1" {
+		t.Fatalf("should stay in copy-mode after copy-pipe-no-clear, pane_in_mode=%q", mode)
 	}
 }
 

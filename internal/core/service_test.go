@@ -61,13 +61,17 @@ func TestRenderTmuxConf(t *testing.T) {
 	}
 	pipe := Quote(PbcopyPath())
 	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
-		want := "bind-key -T " + table + " MouseDragEnd1Pane send-keys -X copy-pipe-and-cancel " + pipe
+		want := "bind-key -T " + table + " MouseDragEnd1Pane send-keys -X copy-pipe-no-clear " + pipe
 		if !contains(s, want) {
 			t.Errorf("missing %q in conf:\n%s", want, s)
 		}
 		down := "bind-key -T " + table + " MouseDown1Pane select-pane \\; send-keys -X cancel"
 		if !contains(s, down) {
 			t.Errorf("missing %q in conf:\n%s", down, s)
+		}
+		enter := "bind-key -T " + table + " Enter send-keys -X cancel \\; send-keys Enter"
+		if !contains(s, enter) {
+			t.Errorf("missing %q in conf:\n%s", enter, s)
 		}
 	}
 	if contains(s, "clear-selection") {

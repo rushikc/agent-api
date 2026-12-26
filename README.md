@@ -232,7 +232,7 @@ Kill denylist: pid &lt; 500, names `launchd` / `WindowServer`, other users' proc
 
 If a name exists in more than one project, pass `project/name` (`krayon/v1`).
 
-Every pane gets `DEVHUB_PROJECT` and `DEVHUB_COLOR`. The prompt shows a coloured `[project]` badge; the tmux status-left and window titles use the same colour.
+Every pane gets `DEVHUB_PROJECT` and `DEVHUB_COLOR`. The prompt shows a coloured `[project]` badge, then conda/venv if present, then `%`.
 
 ## Examples
 
@@ -318,7 +318,7 @@ Panel keys (inside `devhub panel`):
 
 `dev reload` rewrites `~/.devhub/tmux.conf` and sources it into the live server.
 
-Status bar: left is the project badge; right is `<n> active | <n> shadow | <cpu%> | <ram>` via cached `~/.devhub/status.json`.
+The tmux status bar is off.
 
 ## Config
 

@@ -45,11 +45,9 @@ func TestRenderTmuxConf(t *testing.T) {
 		"devhub gcp-ui",
 		"devhub e2e-ui",
 		"devhub alerts-ui",
-		"status --short",
 		"/usr/local/bin/devhub",
 		"jump 1",
-		"status-left",
-		"#{@project}",
+		"set-option -g status off",
 		"set-clipboard on",
 		"set-option -g mouse on",
 		"assume-paste-time 100",
@@ -102,30 +100,14 @@ func TestRenderTmuxConf(t *testing.T) {
 			t.Fatalf("run-shell/display-popup must not contain #{: %s", line)
 		}
 	}
-	winFmt := ""
-	for _, line := range strings.Split(s, "\n") {
-		if contains(line, "window-status-format ") && !contains(line, "window-status-current-format") {
-			winFmt = line
-			break
-		}
+	if contains(s, "status --short") {
+		t.Fatal("status bar must not call status --short")
 	}
-	if winFmt == "" {
-		t.Fatal("missing window-status-format")
+	if contains(s, "status-left") || contains(s, "window-status-format") {
+		t.Fatal("status bar must not set left text or window titles")
 	}
-	if !contains(winFmt, "fg=black") {
-		t.Fatalf("inactive window title must be black: %s", winFmt)
-	}
-	if contains(winFmt, "fg=#{@color}") {
-		t.Fatalf("inactive window title must not use project color: %s", winFmt)
-	}
-	if !contains(s, "set-option -g status 2\n") {
-		t.Fatal("status bar must be two rows")
-	}
-	if !contains(s, "set-option -g status-format[0] '#[fill=default,bg=default]'\n") {
-		t.Fatal("top status row must be a blank gap")
-	}
-	if !contains(s, "set-option -g status-format[1] '"+tmuxDefaultStatusFormat+"'\n") {
-		t.Fatal("bottom status row must keep the built-in status line")
+	if contains(s, "set-option -g status 2") || contains(s, "status-format") {
+		t.Fatal("status bar must be off, not multi-row")
 	}
 }
 

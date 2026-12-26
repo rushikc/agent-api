@@ -22,17 +22,20 @@ prompt_devhub() {
 }
 
 if typeset -p POWERLEVEL9K_LEFT_PROMPT_ELEMENTS >/dev/null 2>&1; then
-  if [[ ${POWERLEVEL9K_LEFT_PROMPT_ELEMENTS[(Ie)devhub]} -eq 0 ]]; then
-    POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(devhub "${POWERLEVEL9K_LEFT_PROMPT_ELEMENTS[@]}")
-  fi
+  POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(devhub anaconda virtualenv prompt_char)
+  POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS=()
   return 0
 fi
 
 _devhub_precmd() {
   [[ -n "${DEVHUB_PROJECT:-}" ]] || return
-  if [[ ${PROMPT} != *"[${DEVHUB_PROJECT}]"* ]]; then
-    PROMPT="$(devhub_prompt_badge)${PROMPT}"
+  local venv_mod=""
+  if [[ -n "${VIRTUAL_ENV_PROMPT:-}" ]]; then
+    venv_mod="${VIRTUAL_ENV_PROMPT}"
+  elif [[ -n "${VIRTUAL_ENV:-}" ]]; then
+    venv_mod="($(basename "${VIRTUAL_ENV}")) "
   fi
+  PROMPT="$(devhub_prompt_badge)${CONDA_PROMPT_MODIFIER:-}${venv_mod}%# "
 }
 
 autoload -Uz add-zsh-hook

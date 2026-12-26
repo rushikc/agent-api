@@ -39,3 +39,23 @@ func TestInstallIdempotent(t *testing.T) {
 		t.Fatalf("expected one backup, got %v", backs)
 	}
 }
+
+func TestEmbeddedHookSlimPrompt(t *testing.T) {
+	body, err := files.ReadFile("devhub.zsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(body)
+	for _, want := range []string{
+		"CONDA_PROMPT_MODIFIER",
+		"%# ",
+		"POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(devhub anaconda virtualenv prompt_char)",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in hook:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "$(devhub_prompt_badge)${PROMPT}") {
+		t.Fatal("must not prepend the badge onto the existing PROMPT")
+	}
+}

@@ -4,6 +4,12 @@ A single-binary terminal hub for macOS. It owns an isolated tmux server (`-L dev
 
 CLI and TUI talk to the daemon over `~/.devhub/devhub.sock` when it is healthy, and fall back to in-process `internal/core`.
 
+## Docs
+
+- [Index](docs/README.md)
+- [Secrets broker](docs/secrets.md) — Keychain store, `devhub.yaml` refs, inject via shadow/`up`
+- [Hotkey helper signing](docs/hotkey.md)
+
 ## Install
 
 Requirements:
@@ -179,7 +185,7 @@ CLI: `devhub e2e build|run|ls|logs|open|cancel|prune`. Prefix `e` in tmux.
 
 ## Secrets broker
 
-References in `env` and `e2e.secrets`: `keychain://name`, `gcp://alias/secret[#version]`, `op://Vault/Item/field` (if `op` is installed). Values are resolved in the daemon and injected only as process/container env. They are never written to disk, logs, the registry, the audit table (names only), tmux scrollback, or API/MCP responses. The log scrubber also redacts exact cached values. `devhub secrets lock` clears the 15-minute memory cache.
+References in `env` and `e2e.secrets`: `keychain://name`, `gcp://alias/secret[#version]`, `op://Vault/Item/field` (if `op` is installed). Values are resolved in the daemon and injected only as process env when you run the app as a shadow (`dev up` / `dev shadow`). They are never written to disk, logs, the registry, the audit table (names only), tmux scrollback, or API/MCP responses.
 
 ```bash
 devhub secrets set stripe-test   # hidden prompt, Keychain service "devhub"
@@ -188,7 +194,7 @@ devhub secrets check [project]
 devhub secrets rm stripe-test
 ```
 
-There is no MCP tool that returns a secret value.
+There is no MCP tool that returns a secret value. Full walkthrough: [docs/secrets.md](docs/secrets.md).
 
 ## Alerts
 

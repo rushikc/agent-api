@@ -52,6 +52,7 @@ func TestRenderTmuxConf(t *testing.T) {
 		"#{@project}",
 		"set-clipboard on",
 		"set-option -g mouse on",
+		"assume-paste-time 100",
 	} {
 		if !contains(s, want) {
 			t.Errorf("missing %q in conf:\n%s", want, s)
@@ -62,10 +63,17 @@ func TestRenderTmuxConf(t *testing.T) {
 	}
 	pipe := Quote(PbcopyPath())
 	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
-		want := "bind-key -T " + table + " MouseDragEnd1Pane send-keys -X copy-pipe-no-clear " + pipe
+		want := "bind-key -T " + table + " MouseDragEnd1Pane send-keys -X copy-pipe-and-cancel " + pipe
 		if !contains(s, want) {
 			t.Errorf("missing %q in conf:\n%s", want, s)
 		}
+		down := "bind-key -T " + table + " MouseDown1Pane select-pane \\; send-keys -X cancel"
+		if !contains(s, down) {
+			t.Errorf("missing %q in conf:\n%s", down, s)
+		}
+	}
+	if contains(s, "clear-selection") {
+		t.Error("MouseDown1Pane must cancel copy-mode, not only clear-selection")
 	}
 	if contains(s, `'dev `) || contains(s, `"dev `) {
 		t.Fatal("tmux.conf must call devhub, not the dev symlink")

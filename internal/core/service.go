@@ -1484,6 +1484,7 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 	b.WriteString("set-option -g status-format[1] '" + tmuxDefaultStatusFormat + "'\n")
 	b.WriteString("set-option -g mouse on\n")
 	b.WriteString("set-option -g set-clipboard on\n")
+	b.WriteString("set-option -g assume-paste-time 100\n")
 	b.WriteString("if-shell -F '#{!=:#{mode-keys},vi}' 'set-option -gw mode-keys vi'\n")
 	writeClipboardBinds(&b)
 	b.WriteString("\n")
@@ -1509,18 +1510,17 @@ func RenderTmuxConf(cfg *config.Config, exe string) string {
 
 func writeClipboardBinds(b *strings.Builder) {
 	pipe := Quote(PbcopyPath())
-	copyPipe := "send-keys -X copy-pipe-no-clear " + pipe
 	copyCancel := "send-keys -X copy-pipe-and-cancel " + pipe
 	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
-		fmt.Fprintf(b, "bind-key -T %s MouseDragEnd1Pane %s\n", table, copyPipe)
+		fmt.Fprintf(b, "bind-key -T %s MouseDragEnd1Pane %s\n", table, copyCancel)
 		fmt.Fprintf(b, "bind-key -T %s Enter %s\n", table, copyCancel)
-		fmt.Fprintf(b, "bind-key -T %s DoubleClick1Pane select-pane \\; send-keys -X select-word \\; %s\n", table, copyPipe)
-		fmt.Fprintf(b, "bind-key -T %s TripleClick1Pane select-pane \\; send-keys -X select-line \\; %s\n", table, copyPipe)
-		fmt.Fprintf(b, "bind-key -T %s MouseDown1Pane select-pane \\; send-keys -X clear-selection\n", table)
+		fmt.Fprintf(b, "bind-key -T %s DoubleClick1Pane select-pane \\; send-keys -X select-word \\; %s\n", table, copyCancel)
+		fmt.Fprintf(b, "bind-key -T %s TripleClick1Pane select-pane \\; send-keys -X select-line \\; %s\n", table, copyCancel)
+		fmt.Fprintf(b, "bind-key -T %s MouseDown1Pane select-pane \\; send-keys -X cancel\n", table)
 	}
 	fmt.Fprintf(b, "bind-key -T copy-mode-vi y %s\n", copyCancel)
-	fmt.Fprintf(b, "bind-key -n DoubleClick1Pane select-pane \\; copy-mode -M \\; send-keys -X select-word \\; %s\n", copyPipe)
-	fmt.Fprintf(b, "bind-key -n TripleClick1Pane select-pane \\; copy-mode -M \\; send-keys -X select-line \\; %s\n", copyPipe)
+	fmt.Fprintf(b, "bind-key -n DoubleClick1Pane select-pane \\; copy-mode -M \\; send-keys -X select-word \\; %s\n", copyCancel)
+	fmt.Fprintf(b, "bind-key -n TripleClick1Pane select-pane \\; copy-mode -M \\; send-keys -X select-line \\; %s\n", copyCancel)
 }
 
 // PopupBinding is the TUI popup extension point (v4 palette can enumerate this list).

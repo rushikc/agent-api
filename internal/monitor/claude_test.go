@@ -28,7 +28,7 @@ func TestFormatSessionBadge(t *testing.T) {
 		{0, nil, ""},
 		{0, []int{3000}, ":3000"},
 		{1, nil, "claude"},
-		{1, []int{3000, 4000}, "claude :3000 :4000"},
+		{1, []int{3000, 4000}, "claude"},
 		{2, nil, "claude×2"},
 	}
 	for _, c := range cases {

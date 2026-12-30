@@ -66,21 +66,16 @@ func ClaudeCounts(procs []Proc, roots []int32) map[int32]int {
 	return out
 }
 
-// FormatSessionBadge renders the ports cell: a `claude` badge (with ×N when
-// several run) followed by any listening ports.
+// FormatSessionBadge renders the ports cell: just `claude` (×N when several
+// run) for a Claude Code session, otherwise the listening ports.
 func FormatSessionBadge(claude int, ports []int) string {
-	p := FormatListenPorts(ports)
 	if claude <= 0 {
-		return p
+		return FormatListenPorts(ports)
 	}
-	b := "claude"
 	if claude > 1 {
-		b = "claude×" + itoa(claude)
+		return "claude×" + itoa(claude)
 	}
-	if p == "" {
-		return b
-	}
-	return b + " " + p
+	return "claude"
 }
 
 func itoa(n int) string {

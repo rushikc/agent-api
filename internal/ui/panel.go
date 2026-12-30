@@ -109,7 +109,8 @@ func RunPanel(svc *core.Service, from, client string) error {
 }
 
 type panelPortsMsg struct {
-	ports []janitor.Port
+	ports  []janitor.Port
+	claude map[string]int
 }
 
 type panelModel struct {
@@ -129,6 +130,7 @@ type panelModel struct {
 	width     int
 	height    int
 	ports     map[string][]int
+	claude    map[string]int
 	from      string
 	startedAt time.Time
 }
@@ -238,8 +240,28 @@ func (m panelModel) portsCmd() tea.Cmd {
 		if err != nil {
 			return panelPortsMsg{}
 		}
-		return panelPortsMsg{ports: ports}
+		return panelPortsMsg{ports: ports, claude: claudeBySession(rows)}
 	}
+}
+
+func claudeBySession(rows []registry.Session) map[string]int {
+	var roots []int32
+	for _, r := range rows {
+		if r.Status == registry.StatusRunning && r.PanePID > 0 {
+			roots = append(roots, int32(r.PanePID))
+		}
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	counts := monitor.ClaudeCounts(monitor.ReadPS(), roots)
+	out := map[string]int{}
+	for _, r := range rows {
+		if n := counts[int32(r.PanePID)]; n > 0 {
+			out[r.Project+"/"+r.Name] = n
+		}
+	}
+	return out
 }
 
 func (m *panelModel) applyPorts(ports []janitor.Port) {
@@ -299,6 +321,7 @@ func (m panelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if ports, ok := msg.(panelPortsMsg); ok {
 		m.applyPorts(ports.ports)
+		m.claude = ports.claude
 		return m, nil
 	}
 	if k, ok := msg.(tea.KeyMsg); ok && k.String() == "esc" {
@@ -694,7 +717,7 @@ func (m panelModel) View() string {
 				name,
 				kind,
 				status,
-				monitor.FormatListenPorts(m.sessionPorts(it.Session.Project, it.Session.Name)),
+				monitor.FormatSessionBadge(m.claude[it.Session.Project+"/"+it.Session.Name], m.sessionPorts(it.Session.Project, it.Session.Name)),
 			})
 		}
 		aligned := alignRows(raw, m.listWidth(), shrinkCol{Col: 2, Min: 10})
